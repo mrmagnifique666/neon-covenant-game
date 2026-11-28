@@ -1,0 +1,173 @@
+import {
+  ARCHETYPES, ARMOURS, BALANCE, CYBERWARE, ITEMS, LINEAGES, MISSION_TEMPLATES,
+  PRONOUNS, RECRUITS, REPUTATION_TIERS, WEAPONS,
+} from './data.mjs';
+
+const clone = (value) => structuredClone(value);
+const clamp = (min, max, value) => Math.max(min, Math.min(max, value));
+
+function addStats(...sources) {
+  const result = { strength: 4, agility: 4, vitality: 4, intellect: 4, tech: 4, will: 4, presence: 4 };
+  for (const source of sources) for (const [key, value] of Object.entries(source || {})) result[key] = Math.max(1, (result[key] || 0) + value);
+  return result;
+}
+
+function hashSeed(...parts) {
+  let hash = 2166136261;
+  for (const part of parts.join('|')) { hash ^= part.charCodeAt(0); hash = Math.imul(hash, 16777619); }
+  return hash >>> 0;
+}
+
+function rng(seed) {
+  let value = seed >>> 0;
+  return () => { value += 0x6D2B79F5; let result = value; result = Math.imul(result ^ (result >>> 15), result | 1); result ^= result + Math.imul(result ^ (result >>> 7), result | 61); return ((result ^ (result >>> 14)) >>> 0) / 4294967296; };
+}
+
+function makeId(prefix, context = {}) {
+  if (context.idFactory) return context.idFactory(prefix);
+  if (globalThis.crypto?.randomUUID) return `${prefix}-${globalThis.crypto.randomUUID()}`;
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
+
+function uniqueId(game, prefix, context = {}) {
+  let id = makeId(prefix, context); let guard = 0;
+  while (game.characters?.[id] && guard++ < 100) id = makeId(prefix, context);
+  return id;
+}
+
+export function getReputationTier(rep) {
+  return [...REPUTATION_TIERS].reverse().find((tier) => rep >= tier.rep) || REPUTATION_TIERS[0];
+}
+
+export function createNewGame(options, context = {}) {
+  const archetype = ARCHETYPES[options.archetype]; const lineage = LINEAGES[options.lineage]; const pronouns = PRONOUNS[options.gender];
+  if (!archetype) throw new Error(`Unknown archetype: ${options.archetype}`);
+  if (!lineage) throw new Error(`Unknown lineage: ${options.lineage}`);
+  if (!pronouns) throw new Error(`Unknown gender: ${options.gender}`);
+  const seed = Number(context.seed ?? Date.now()) >>> 0; const now = Number(context.now ?? Date.now());
+  const protagonistId = makeId('runner', context); const stats = addStats(lineage.statMods, archetype.statMods);
+  const maxHp = 28 + stats.vitality * 6 + stats.strength * 2;
+  const character = {
+    id: protagonistId, name: String(options.name || 'Unknown Runner').trim().slice(0, 24) || 'Unknown Runner', gender: options.gender,
+    pronouns: { ...pronouns }, lineage: lineage.id, archetype: archetype.id, level: 1, xp: 0, stats,
+    hp: maxHp, maxHp, armour: ARMOURS[archetype.startingGear[1]]?.dr || 0, abilities: [...archetype.abilities],
+    cyberware: [], glyphDebt: 0, status: [], equipment: { weapon: archetype.startingGear[0], armour: archetype.startingGear[1], ammo: 'standard' },
+  };
+  return {
+    schemaVersion: 1, version: 1, id: makeId('game', context), seed, rngCalls: 0, createdAt: now, updatedAt: now, playMs: 0,
+    level: 1, streetRep: 0, wallet: BALANCE.startingWallet, resources: { alloy: 2, circuits: 2, essence: 1 }, location: 'city',
+    protagonistId, characters: { [protagonistId]: character }, squad: { active: [protagonistId], reserve: [] },
+    inventory: [archetype.startingGear[2]], ammo: { standard: 999, 'armour-piercing': 8, shock: 5, 'wyr-round': 4 },
+    missions: { offered: [], active: [], completed: [], discoveredSites: [] }, upgrades: {}, combat: null, flags: {}, turn: 0,
+  };
+}
+
+export function getPawnDeals(gameSeed, now, catalog = Object.values(ITEMS), count = 5) {
+  const rotation = Math.floor(Number(now) / BALANCE.pawnRotationMs); const random = rng(hashSeed(gameSeed, rotation));
+  const pool = [...catalog]; const deals = [];
+  while (pool.length && deals.length < count) {
+    const item = pool.splice(Math.floor(random() * pool.length), 1)[0];
+    deals.push({ ...item, discount: Math.round((.18 + random() * .24) * 100) / 100, rotation });
+  }
+  return deals;
+}
+
+export function recruitCharacter(game, templateId, context = {}) {
+  const template = RECRUITS[templateId]; if (!template) throw new Error('Unknown recruit');
+  if (!context.free && game.wallet < template.hire) throw new Error('Insufficient Neon Yen');
+  const next = clone(game); const id = uniqueId(next, 'recruit', context);
+  const maxHp = 28 + template.stats.vitality * 6 + template.stats.strength * 2;
+  next.characters[id] = {
+    id, name: template.name, gender: 'nonbinary', pronouns: { ...PRONOUNS.nonbinary }, lineage: template.lineage, archetype: template.archetype,
+    templateId, role: template.role, level: 1, xp: 0, stats: { ...template.stats }, hp: maxHp, maxHp,
+    armour: ARMOURS[template.armour]?.dr || 0, abilities: [template.ability], cyberware: [], glyphDebt: 0, status: [],
+    equipment: { weapon: template.weapon, armour: template.armour, ammo: 'standard' },
+  };
+  next.squad.reserve.push(id); if (!context.free) next.wallet -= template.hire; next.updatedAt = Date.now();
+  return next;
+}
+
+export function setActiveSquad(game, ids) {
+  if (ids.length > BALANCE.activeSquadMax) throw new Error('Active squad has a maximum of 6');
+  if (!ids.includes(game.protagonistId)) throw new Error('The protagonist must remain active');
+  if (new Set(ids).size !== ids.length || ids.some((id) => !game.characters[id])) throw new Error('Invalid squad selection');
+  const next = clone(game); next.squad.active = [...ids]; next.squad.reserve = Object.keys(next.characters).filter((id) => !ids.includes(id)); return next;
+}
+
+export function generateMissionOffers(game, count = 3) {
+  const tier = getReputationTier(game.streetRep); const random = rng(hashSeed(game.seed, game.turn, game.streetRep, 'offers'));
+  const templates = Object.values(MISSION_TEMPLATES).filter((entry) => entry.minTier <= tier.maxThreat);
+  const offers = []; const pool = [...templates];
+  while (offers.length < count && pool.length) {
+    const template = pool.splice(Math.floor(random() * pool.length), 1)[0];
+    const threat = clamp(template.minTier, Math.min(template.maxTier, tier.maxThreat + 1), template.minTier + Math.floor(random() * 2));
+    const mapSeed = hashSeed(game.seed, game.turn, template.id, offers.length);
+    const pay = Math.round(template.basePay * (1 + .25 * (threat - 1)) * (.9 + game.streetRep / 1000));
+    offers.push({ id: `mission-${mapSeed.toString(36)}`, templateId: template.id, title: `${template.name}: ${['Glass District', 'Floodline', 'Morrow Stack', 'Ash Market'][Math.floor(random() * 4)]}`, objective: template.objective, threat, pay, rep: template.rep, xp: Math.round(40 * threat ** 1.6), mapSeed, status: 'offered', repeatCount: 0 });
+  }
+  return offers;
+}
+
+export function acceptMission(game, missionId) {
+  const next = clone(game); const index = next.missions.offered.findIndex((mission) => mission.id === missionId);
+  if (index < 0) throw new Error('Mission not offered');
+  const mission = next.missions.offered.splice(index, 1)[0]; mission.status = 'active'; next.missions.active.push(mission);
+  if (!next.missions.discoveredSites.includes(mission.id)) next.missions.discoveredSites.push(mission.id);
+  return next;
+}
+
+export function generateMissionMap(mission, squadSize = 1) {
+  const random = rng(mission.mapSeed); const width = 9; const height = 6;
+  const playerSpawns = Array.from({ length: Math.max(1, squadSize) }, (_, i) => ({ x: i % 2, y: Math.min(height - 1, 1 + Math.floor(i / 2) * 2) }));
+  const occupied = new Set(playerSpawns.map((p) => `${p.x},${p.y}`)); const cover = [];
+  while (cover.length < 7) { const pos = { x: 2 + Math.floor(random() * 5), y: Math.floor(random() * height) }; const key = `${pos.x},${pos.y}`; if (!occupied.has(key)) { occupied.add(key); cover.push(pos); } }
+  const enemies = []; const count = 2 + mission.threat * 2;
+  for (let i = 0; i < count; i++) {
+    let pos; do { pos = { x: width - 1 - (i % 2), y: Math.floor(random() * height) }; } while (occupied.has(`${pos.x},${pos.y}`)); occupied.add(`${pos.x},${pos.y}`);
+    const hp = 18 + 14 * mission.threat; enemies.push({ id: `enemy-${mission.mapSeed}-${i}`, name: i === count - 1 ? 'Contract Captain' : ['Razor Guard', 'Signal Hound', 'Veil Raider'][i % 3], x: pos.x, y: pos.y, hp, maxHp: hp, armour: 1 + 2 * mission.threat, evasion: 8 + 2 * mission.threat, stats: { strength: 3 + mission.threat, agility: 3 + mission.threat, vitality: 3 + mission.threat, intellect: 2, tech: 2 + mission.threat, will: 3, presence: 2 }, equipment: { weapon: mission.threat >= 3 ? 'longspine-rifle' : 'tinwhistle', armour: null, ammo: 'standard' }, abilities: [], level: mission.threat, stunImmune: i === count - 1 && mission.threat >= 3 });
+  }
+  return { seed: mission.mapSeed, width, height, cover, hazards: [{ x: 4, y: Math.floor(random() * height), type: 'spark' }], playerSpawns, enemies };
+}
+
+export function purchaseItem(game, itemId, priceOverride = null) {
+  const item = ITEMS[itemId]; if (!item) throw new Error('Unknown item'); const price = priceOverride ?? item.price;
+  if (game.wallet < price) throw new Error('Insufficient Neon Yen');
+  const next = clone(game); next.wallet -= price; next.inventory.push(itemId); return next;
+}
+
+export function healAtDoc(game, characterId) {
+  const character = game.characters[characterId]; if (!character) throw new Error('Unknown character');
+  const missing = Math.max(0, character.maxHp - character.hp); const cost = missing * BALANCE.healCostPerHp;
+  if (game.wallet < cost) throw new Error('Insufficient Neon Yen');
+  const next = clone(game); next.wallet -= cost; next.characters[characterId].hp = character.maxHp; next.characters[characterId].status = []; return next;
+}
+
+export function installCyberware(game, characterId, cyberId) {
+  const augment = CYBERWARE[cyberId]; const character = game.characters[characterId];
+  if (!augment || !character) throw new Error('Invalid augmentation');
+  if (character.cyberware.includes(cyberId)) throw new Error('Already installed');
+  if (character.glyphDebt + augment.debt > BALANCE.maxGlyphDebt) throw new Error('Glyph debt limit exceeded');
+  if (game.wallet < augment.price) throw new Error('Insufficient Neon Yen');
+  const next = clone(game); const target = next.characters[characterId]; next.wallet -= augment.price; target.cyberware.push(cyberId); target.glyphDebt += augment.debt;
+  for (const [key, value] of Object.entries(augment.effect)) if (key in target.stats && typeof value === 'number') target.stats[key] += value;
+  if (augment.effect.armour) { target.armour += augment.effect.armour; }
+  return next;
+}
+
+export function applyArmouryMod(game, itemId, modId) {
+  const next = clone(game); const cost = modId === 'shock' ? 220 : 160;
+  if (next.wallet < cost) throw new Error('Insufficient Neon Yen'); next.wallet -= cost;
+  next.upgrades[itemId] = Array.from(new Set([...(next.upgrades[itemId] || []), modId])); return next;
+}
+
+export function resolveMissionVictory(game, missionId, combatUnits = []) {
+  const next = clone(game); const index = next.missions.active.findIndex((mission) => mission.id === missionId);
+  if (index < 0) return next;
+  const mission = next.missions.active.splice(index, 1)[0]; if (next.missions.completed.some((entry) => entry.id === mission.id && entry.claimed)) return next;
+  mission.status = 'completed'; mission.claimed = true; next.missions.completed.push(mission); next.wallet += mission.pay; next.streetRep += mission.rep; next.level = Math.max(1, Math.floor(next.streetRep / 120) + 1);
+  for (const id of next.squad.active) { const unit = combatUnits.find((entry) => entry.id === id); if (unit) next.characters[id].hp = Math.max(1, unit.hp); next.characters[id].xp += mission.xp; }
+  const lootPool = Object.values(ITEMS).filter((item) => item.tier <= mission.threat + 1); const loot = lootPool[hashSeed(mission.mapSeed, 'loot') % lootPool.length]; if (loot) next.inventory.push(loot.id);
+  next.turn += 1; return next;
+}
+
+export { hashSeed };
