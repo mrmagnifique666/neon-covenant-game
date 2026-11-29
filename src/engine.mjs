@@ -136,14 +136,25 @@ export function repeatMission(game, siteId) {
 export function generateMissionMap(mission, squadSize = 1) {
   const random = rng(mission.mapSeed); const width = 9; const height = 6;
   const playerSpawns = Array.from({ length: Math.max(1, squadSize) }, (_, i) => ({ x: i % 2, y: Math.min(height - 1, 1 + Math.floor(i / 2) * 2) }));
-  const occupied = new Set(playerSpawns.map((p) => `${p.x},${p.y}`)); const cover = [];
-  while (cover.length < 7) { const pos = { x: 2 + Math.floor(random() * 5), y: Math.floor(random() * height) }; const key = `${pos.x},${pos.y}`; if (!occupied.has(key)) { occupied.add(key); cover.push(pos); } }
+  const occupied = new Set(playerSpawns.map((p) => `${p.x},${p.y}`)); const terrain = [];
+  const placeTerrain = (type, count, properties) => {
+    let placed = 0; let attempts = 0;
+    while (placed < count && attempts++ < 120) {
+      const pos = { x: 2 + Math.floor(random() * 5), y: Math.floor(random() * height) }; const key = `${pos.x},${pos.y}`;
+      if (occupied.has(key)) continue;
+      occupied.add(key); terrain.push({ ...pos, type, ...properties }); placed += 1;
+    }
+  };
+  placeTerrain('desk', 4, { label: 'Neon desk', cover: .22, blocksMove: true, blocksFire: false });
+  placeTerrain('crate', 2, { label: 'Cargo stack', cover: .3, blocksMove: true, blocksFire: false });
+  placeTerrain('wall', 2, { label: 'Corporate partition', cover: 1, blocksMove: true, blocksFire: true });
   const enemies = []; const count = 2 + mission.threat * 2;
   for (let i = 0; i < count; i++) {
     let pos; do { pos = { x: width - 1 - (i % 2), y: Math.floor(random() * height) }; } while (occupied.has(`${pos.x},${pos.y}`)); occupied.add(`${pos.x},${pos.y}`);
-    const hp = 18 + 14 * mission.threat; enemies.push({ id: `enemy-${mission.mapSeed}-${i}`, name: i === count - 1 ? 'Contract Captain' : ['Razor Guard', 'Signal Hound', 'Veil Raider'][i % 3], x: pos.x, y: pos.y, hp, maxHp: hp, armour: 1 + 2 * mission.threat, evasion: 8 + 2 * mission.threat, stats: { strength: 3 + mission.threat, agility: 3 + mission.threat, vitality: 3 + mission.threat, intellect: 2, tech: 2 + mission.threat, will: 3, presence: 2 }, equipment: { weapon: mission.threat >= 3 ? 'longspine-rifle' : 'tinwhistle', armour: null, ammo: 'standard' }, abilities: [], level: mission.threat, stunImmune: i === count - 1 && mission.threat >= 3 });
+    const hp = 18 + 14 * mission.threat; enemies.push({ id: `enemy-${mission.mapSeed}-${i}`, name: i === count - 1 ? 'Contract Captain' : ['Razor Guard', 'Signal Hound', 'Veil Raider'][i % 3], enemyType: i === count - 1 ? 'captain' : ['guard', 'hound', 'raider'][i % 3], x: pos.x, y: pos.y, hp, maxHp: hp, armour: 1 + 2 * mission.threat, evasion: 8 + 2 * mission.threat, stats: { strength: 3 + mission.threat, agility: 3 + mission.threat, vitality: 3 + mission.threat, intellect: 2, tech: 2 + mission.threat, will: 3, presence: 2 }, equipment: { weapon: mission.threat >= 3 ? 'longspine-rifle' : 'tinwhistle', armour: null, ammo: 'standard' }, abilities: [], level: mission.threat, stunImmune: i === count - 1 && mission.threat >= 3 });
   }
-  return { seed: mission.mapSeed, width, height, cover, hazards: [{ x: 4, y: Math.floor(random() * height), type: 'spark' }], playerSpawns, enemies };
+  const cover = terrain.filter((entry) => entry.cover > 0).map(({ x, y, type }) => ({ x, y, type }));
+  return { seed: mission.mapSeed, width, height, terrain, cover, hazards: [{ x: 4, y: Math.floor(random() * height), type: 'spark' }], playerSpawns, enemies };
 }
 
 export function purchaseItem(game, itemId, priceOverride = null) {
