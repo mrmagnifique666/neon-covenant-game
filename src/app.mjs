@@ -7,7 +7,7 @@ import {
   getReputationTier, healAtDoc, installCyberware, purchaseItem, recruitCharacter,
   repeatMission, resolveMissionVictory, setActiveSquad, unequipItem,
 } from './engine.mjs';
-import { attackInCombat, createCombat, endPlayerTurn, getCombatRanges, moveUnit, useCombatItem } from './combat.mjs';
+import { attackInCombat, createCombat, endPlayerTurn, getCombatRanges, getNextPlayableUnitId, moveUnit, useCombatItem } from './combat.mjs';
 import { decodeSave, deleteSlot, saveSlot } from './save.mjs';
 
 const app = document.querySelector('#app');
@@ -96,13 +96,22 @@ function cityNode(loc, index) {
   return `<button class="map-node service node-${index + 1} ${state.location === loc.id ? 'selected' : ''}" data-action="open-location" data-location="${loc.id}"><span class="node-icon">${loc.icon}</span><span><strong>${loc.name}</strong><small>${loc.description}</small></span></button>`;
 }
 
+const SITE_POSITIONS = [
+  [29, 22], [48, 24], [65, 34], [50, 49], [27, 53], [63, 62], [39, 68], [16, 38],
+];
+function missionSiteStyle(siteId, index = 0) {
+  const hash = [...String(siteId)].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
+  const [left, top] = SITE_POSITIONS[(hash + index) % SITE_POSITIONS.length];
+  return `style="left:${left}%;top:${top}%"`;
+}
+
 function missionNode(mission, index) {
-  return `<button class="map-node mission active-site mission-${index + 1}" data-action="open-mission" data-mission="${mission.id}"><span class="node-icon">⚠</span><span><strong>${escapeHtml(mission.title)}</strong><small>Active contract · Threat ${mission.threat}</small></span></button>`;
+  return `<button class="map-node mission active-site" ${missionSiteStyle(mission.siteId || mission.id, index)} data-action="open-mission" data-mission="${mission.id}"><span class="node-icon">⚠</span><span><strong>${escapeHtml(mission.title)}</strong><small>Active contract · Threat ${mission.threat}</small></span></button>`;
 }
 
 function completedNode(siteId, mission, index, activeSites) {
   const active = activeSites.has(siteId);
-  return `<button class="map-node mission cleared-site cleared-${index + 1}" data-action="${active ? 'open-active-site' : 'repeat-mission'}" data-site="${siteId}" ${active ? `data-mission="${[...state.game.missions.active].reverse().find((m) => (m.siteId || m.id) === siteId)?.id}"` : ''}><span class="node-icon">${active ? '⚠' : '↻'}</span><span><strong>${escapeHtml(mission.title.replace(/ · Revisit \d+$/, ''))}</strong><small>${active ? 'Revisit active' : `Cleared site · Revisit ${Number(mission.repeatCount || 0) + 1}`}</small></span></button>`;
+  return `<button class="map-node mission cleared-site ${active ? 'active-site' : 'replay-site'}" ${missionSiteStyle(siteId, index)} data-action="${active ? 'open-active-site' : 'repeat-mission'}" data-site="${siteId}" ${active ? `data-mission="${[...state.game.missions.active].reverse().find((m) => (m.siteId || m.id) === siteId)?.id}"` : ''}><span class="node-icon">${active ? '⚠' : '↻'}</span><span><strong>${escapeHtml(mission.title.replace(/ · Revisit \d+$/, ''))}</strong><small>${active ? 'Revisit active' : `Replay site · Run ${Number(mission.repeatCount || 0) + 1}`}</small></span></button>`;
 }
 
 function renderCity() {
@@ -171,10 +180,25 @@ function actorSprite(unit) {
   return `<span class="actor ${player ? `player ${unit.archetype || ''}` : 'enemy'}" ${portrait}><span class="actor-shadow"></span><span class="actor-body"><i class="actor-head"></i><i class="actor-torso"></i><i class="actor-arm left"></i><i class="actor-arm right"></i><i class="actor-leg left"></i><i class="actor-leg right"></i></span><span class="actor-name">${escapeHtml(unit.name)}</span><span class="hpbar"><i style="width:${Math.round(unit.hp / unit.maxHp * 100)}%"></i></span></span>`;
 }
 
+function syncCombatFocus(combat) {
+  const current = combat.units.find((unit) => unit.id === state.selectedUnitId && unit.team === 'player' && unit.hp > 0);
+  if (!current) state.selectedUnitId = combat.units.find((unit) => unit.team === 'player' && unit.hp > 0)?.id;
+  const selected = combat.units.find((unit) => unit.id === state.selectedUnitId);
+  if (selected && selected.ap < 1 && combat.phase === 'player') {
+    const nextId = getNextPlayableUnitId(combat, selected.id);
+    if (nextId) {
+      state.selectedUnitId = nextId;
+      combat.selectedUnitId = nextId;
+      const next = combat.units.find((unit) => unit.id === nextId);
+      combat.log.push(`Focus shifted to ${next.name}.`);
+    }
+  }
+}
+
 function renderCombat() {
   const combat = state.game.combat; if (!combat) { state.screen = 'city'; return render(); }
   if (combat.result) return renderCombatResult(combat);
-  if (!state.selectedUnitId || !combat.units.some((u) => u.id === state.selectedUnitId && u.team === 'player' && u.hp > 0)) state.selectedUnitId = combat.units.find((u) => u.team === 'player' && u.hp > 0)?.id;
+  syncCombatFocus(combat);
   const selected = combat.units.find((u) => u.id === state.selectedUnitId); const ranges = getCombatRanges(combat, state.selectedUnitId);
   const moves = new Set(ranges.moveTiles.map((p) => `${p.x},${p.y}`)); const attacks = new Set(ranges.attackTiles.map((p) => `${p.x},${p.y}`));
   const tiles = [];
@@ -182,7 +206,7 @@ function renderCombat() {
     const unit = combat.units.find((u) => u.hp > 0 && u.x === x && u.y === y); const cover = combat.map.cover.some((p) => p.x === x && p.y === y); const hazard = combat.map.hazards.some((p) => p.x === x && p.y === y); const key = `${x},${y}`;
     tiles.push(`<button class="tile ${cover ? 'cover' : ''} ${hazard ? 'hazard' : ''} ${moves.has(key) ? 'move-range' : ''} ${attacks.has(key) ? 'attack-range' : ''} ${unit?.id === selected?.id ? 'selected-unit' : ''}" data-action="combat-tile" data-x="${x}" data-y="${y}" ${unit ? `data-unit="${unit.id}"` : ''} aria-label="Tile ${x + 1},${y + 1}${unit ? ` ${escapeHtml(unit.name)}` : ''}">${cover ? '<span class="cover-object"></span>' : ''}${hazard ? '<span class="hazard-object">ϟ</span>' : ''}${unit ? actorSprite(unit) : ''}</button>`);
   }
-  app.innerHTML = shell(`<div class="combat-header"><div><div class="eyebrow">Round ${combat.round} // ${combat.phase} phase</div><h1 class="screen-title">${escapeHtml(state.game.missions.active.find((m) => m.id === combat.missionId)?.title || 'Encounter')}</h1></div><div class="range-legend"><span class="move-key">Move</span><span class="attack-key">Attack</span></div></div><div class="combat-layout isometric"><div class="battlefield">${tiles.join('')}</div><aside class="combat-side">${selected ? `<article class="combat-character"><img src="${portraitUrl(selected)}" alt="${escapeHtml(selected.name)}"><div><h3>${escapeHtml(selected.name)}</h3><p>HP ${selected.hp}/${selected.maxHp} · AP ${selected.ap}</p><strong>${item(selected.equipment.weapon)?.name || 'Unarmed'}</strong></div></article>` : ''}<div class="combat-actions"><button class="btn" data-action="ability">Ability</button><button class="btn" data-action="use-stim">Stitchfoam</button><button class="btn primary" data-action="end-turn">End turn</button></div><div><div class="eyebrow">Ammunition</div><div class="ammo-row">${Object.values(AMMO_TYPES).map((x) => `<button class="mini-btn ${state.ammo === x.id ? 'selected' : ''}" data-action="select-ammo" data-ammo="${x.id}">${x.name} · ${state.game.ammo[x.id] ?? 0}</button>`).join('')}</div></div><ol class="combat-log" aria-live="polite">${combat.log.slice(-20).reverse().map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ol><p class="subtitle">Select a runner. Cyan tiles show movement; red targets are in weapon range.</p></aside></div>`);
+  app.innerHTML = shell(`<div class="combat-header"><div><div class="eyebrow">Round ${combat.round} // ${combat.phase} phase</div><h1 class="screen-title">${escapeHtml(state.game.missions.active.find((m) => m.id === combat.missionId)?.title || 'Encounter')}</h1></div><div class="combat-header-tools"><div class="range-legend"><span class="move-key">Move</span><span class="attack-key">Attack</span></div><button class="btn primary end-turn-top" data-action="end-turn">End turn</button></div></div><div class="combat-layout isometric"><div class="battlefield">${tiles.join('')}</div><aside class="combat-side">${selected ? `<article class="combat-character"><img src="${portraitUrl(selected)}" alt="${escapeHtml(selected.name)}"><div><h3>${escapeHtml(selected.name)}</h3><p>HP ${selected.hp}/${selected.maxHp} · AP ${selected.ap}</p><strong>${item(selected.equipment.weapon)?.name || 'Unarmed'}</strong></div></article>` : ''}<div class="combat-actions"><button class="btn" data-action="ability">Ability</button><button class="btn" data-action="use-stim">Stitchfoam</button></div><div><div class="eyebrow">Ammunition</div><div class="ammo-row">${Object.values(AMMO_TYPES).map((x) => `<button class="mini-btn ${state.ammo === x.id ? 'selected' : ''}" data-action="select-ammo" data-ammo="${x.id}">${x.name} · ${state.game.ammo[x.id] ?? 0}</button>`).join('')}</div></div><ol class="combat-log" aria-live="polite">${combat.log.slice(-20).reverse().map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ol><p class="subtitle">Select a runner. Cyan tiles show movement; red targets are in weapon range.</p></aside></div>`);
 }
 
 function renderCombatResult(combat) {

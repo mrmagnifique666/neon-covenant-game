@@ -1,6 +1,6 @@
-const CACHE = 'neon-covenant-v2';
+const CACHE = 'neon-covenant-v3';
 const PORTRAITS = ['street-samurai','shaman','hacker','bladebound','choir-acolyte','ghostwire','sumprunner','ledger-enforcer','cartographer','tidewarden','duelist'].map((name) => `./assets/portraits/${name}.png`);
-const ASSETS = ['./','./index.html','./styles.css','./src/app.mjs','./src/data.mjs','./src/engine.mjs','./src/combat.mjs','./src/save.mjs','./assets/hero-four.webp',...PORTRAITS];
+const ASSETS = ['./','./index.html','./styles.css','./src/app.mjs','./src/data.mjs','./src/engine.mjs','./src/combat.mjs','./src/save.mjs','./assets/hero-four.webp','./assets/city-atlas.png','./assets/battlefield-neon-block.png',...PORTRAITS];
 self.addEventListener('install', (event) => event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (event) => event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (event) => {

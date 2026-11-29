@@ -199,6 +199,9 @@ export function resolveMissionVictory(game, missionId, combatUnits = []) {
   const next = clone(game); const index = next.missions.active.findIndex((mission) => mission.id === missionId);
   if (index < 0) return next;
   const mission = next.missions.active.splice(index, 1)[0]; if (next.missions.completed.some((entry) => entry.id === mission.id && entry.claimed)) return next;
+  mission.siteId ||= mission.id;
+  if (!Array.isArray(next.missions.discoveredSites)) next.missions.discoveredSites = [];
+  if (!next.missions.discoveredSites.includes(mission.siteId)) next.missions.discoveredSites.push(mission.siteId);
   mission.status = 'completed'; mission.claimed = true; next.missions.completed.push(mission); next.wallet += mission.pay; next.streetRep += mission.rep; next.level = Math.max(1, Math.floor(next.streetRep / 120) + 1);
   for (const id of next.squad.active) { const unit = combatUnits.find((entry) => entry.id === id); if (unit) next.characters[id].hp = Math.max(1, unit.hp); next.characters[id].xp += mission.xp; }
   const lootPool = Object.values(ITEMS).filter((item) => item.tier <= mission.threat + 1); const loot = lootPool[hashSeed(mission.mapSeed, 'loot') % lootPool.length]; if (loot) next.inventory.push(loot.id);

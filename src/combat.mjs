@@ -20,6 +20,18 @@ export function getCombatRanges(combat, unitId) {
   return { attackUnitIds: targets.map((entry) => entry.id), attackTiles: targets.map(({ x, y }) => ({ x, y })), moveTiles };
 }
 
+export function getNextPlayableUnitId(combat, currentUnitId) {
+  if (!combat || combat.phase !== 'player') return null;
+  const players = combat.units.filter((unit) => unit.team === 'player' && unit.hp > 0);
+  if (!players.length) return null;
+  const start = Math.max(0, players.findIndex((unit) => unit.id === currentUnitId));
+  for (let offset = 1; offset <= players.length; offset++) {
+    const candidate = players[(start + offset) % players.length];
+    if (candidate.id !== currentUnitId && candidate.ap >= BALANCE.moveAp) return candidate.id;
+  }
+  return null;
+}
+
 export function resolveAttack(attacker, target, weapon, ammoId = 'standard', roll = Math.random()) {
   const ammo = AMMO_TYPES[ammoId] || AMMO_TYPES.standard;
   const primary = weapon.category === 'Blade' || weapon.category === 'Blunt' ? attacker.stats.strength : (weapon.damageType === 'wyr' ? attacker.stats.will : Math.max(attacker.stats.agility || 1, attacker.stats.tech || 1));
