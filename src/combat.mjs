@@ -5,6 +5,21 @@ const clone = (value) => structuredClone(value);
 const clamp = (min, max, value) => Math.max(min, Math.min(max, value));
 const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 
+export function getCombatRanges(combat, unitId) {
+  const unit = combat.units.find((entry) => entry.id === unitId && entry.hp > 0);
+  if (!unit || unit.team !== 'player' || combat.phase !== 'player') return { moveTiles: [], attackTiles: [], attackUnitIds: [] };
+  const occupied = new Set(combat.units.filter((entry) => entry.hp > 0).map((entry) => `${entry.x},${entry.y}`));
+  const moveTiles = [];
+  if (unit.ap >= BALANCE.moveAp) {
+    for (let y = 0; y < combat.map.height; y++) for (let x = 0; x < combat.map.width; x++) {
+      if (distance(unit, { x, y }) <= 2 && !occupied.has(`${x},${y}`)) moveTiles.push({ x, y });
+    }
+  }
+  const weapon = WEAPONS[unit.equipment?.weapon] || { range: 1, ap: 1 };
+  const targets = combat.units.filter((entry) => entry.team === 'enemy' && entry.hp > 0 && distance(unit, entry) <= weapon.range && unit.ap >= weapon.ap);
+  return { attackUnitIds: targets.map((entry) => entry.id), attackTiles: targets.map(({ x, y }) => ({ x, y })), moveTiles };
+}
+
 export function resolveAttack(attacker, target, weapon, ammoId = 'standard', roll = Math.random()) {
   const ammo = AMMO_TYPES[ammoId] || AMMO_TYPES.standard;
   const primary = weapon.category === 'Blade' || weapon.category === 'Blunt' ? attacker.stats.strength : (weapon.damageType === 'wyr' ? attacker.stats.will : Math.max(attacker.stats.agility || 1, attacker.stats.tech || 1));

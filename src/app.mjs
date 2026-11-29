@@ -1,14 +1,14 @@
 import {
-  AMMO_TYPES, ARCHETYPES, ARMOURS, CITY_LOCATIONS, CONSUMABLES, CYBERWARE,
-  ITEMS, LINEAGES, PRONOUNS, RECRUITS, WEAPONS,
+  AMMO_TYPES, ARCHETYPES, ARMOURS, CITY_LOCATIONS, CYBERWARE, ITEMS, LINEAGES,
+  PRONOUNS, RECRUITS, WEAPONS,
 } from './data.mjs';
 import {
-  acceptMission, createNewGame, generateMissionOffers, getPawnDeals,
+  acceptMission, createNewGame, equipItem, generateMissionOffers, getPawnDeals,
   getReputationTier, healAtDoc, installCyberware, purchaseItem, recruitCharacter,
-  resolveMissionVictory, setActiveSquad,
+  repeatMission, resolveMissionVictory, setActiveSquad, unequipItem,
 } from './engine.mjs';
-import { attackInCombat, createCombat, endPlayerTurn, moveUnit, useCombatItem } from './combat.mjs';
-import { decodeSave, deleteSlot, loadSlots, saveSlot } from './save.mjs';
+import { attackInCombat, createCombat, endPlayerTurn, getCombatRanges, moveUnit, useCombatItem } from './combat.mjs';
+import { decodeSave, deleteSlot, saveSlot } from './save.mjs';
 
 const app = document.querySelector('#app');
 const state = {
@@ -18,9 +18,11 @@ const state = {
 };
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
-const pretty = (value) => String(value).replaceAll('-', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+const pretty = (value) => String(value ?? '').replaceAll('-', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const hero = () => state.game?.characters?.[state.game.protagonistId];
 const item = (id) => ITEMS[id] || CYBERWARE[id];
+const portraitId = (character) => character?.templateId || character?.archetype || 'street-samurai';
+const portraitUrl = (character) => `assets/portraits/${portraitId(character)}.png`;
 
 function getSlots() {
   return Array.from({ length: 12 }, (_, index) => {
@@ -53,23 +55,23 @@ function hud() {
   return `<div class="hud"><span class="chip">N¥ ${state.game.wallet.toLocaleString()}</span><span class="chip">REP ${state.game.streetRep} · ${tier.name}</span><span class="chip">LVL ${state.game.level}</span><span class="chip">SQUAD ${state.game.squad.active.length}/6</span></div>`;
 }
 
-function shell(content, back = null) {
-  return `<div class="screen"><header class="topbar"><div class="brand">NEON COVENANT</div>${hud()}</header><div class="content">${back ? `<button class="btn" data-action="${back}">← Back</button>` : ''}${content}</div></div>${state.toast}`;
+function shell(content) {
+  return `<div class="screen"><header class="topbar"><button class="brand brand-button" data-action="city">NEON COVENANT</button>${hud()}</header><main class="content">${content}</main></div>${state.toast}`;
 }
 
 function renderTitle() {
-  app.innerHTML = `<section class="hero"><div class="hero-content"><div class="eyebrow">Sable Reach // 2097</div><h1 class="title">Neon<span>Covenant</span></h1><p class="tagline">Magic leaks through broken infrastructure. Corporations own the daylight. Build a crew, take impossible contracts and decide who controls the drowned city after dark.</p><div class="menu"><button class="btn primary" data-action="new-game">New Game</button><button class="btn" data-action="continue">Continue</button></div><p class="footer-note">Original single-player tactical cyberpunk-fantasy RPG · Saves remain on this device</p></div></section>${state.toast}`;
+  app.innerHTML = `<section class="hero"><div class="hero-vignette"></div><div class="hero-content centered"><div class="eyebrow">Sable Reach // 2097</div><h1 class="title">Neon<span>Covenant</span></h1><p class="tagline">Build a crew. Own the night. Become the name every district fears to whisper.</p><div class="menu centered-menu"><button class="btn primary hero-button" data-action="new-game">New Game</button><button class="btn hero-button" data-action="continue">Continue</button></div><p class="footer-note">Original single-player tactical cyberpunk-fantasy RPG · 12 local saves</p></div></section>${state.toast}`;
 }
 
 function renderSaves(mode = 'load') {
   const slots = getSlots();
-  app.innerHTML = shell(`<div class="eyebrow">Local archive</div><h1 class="screen-title">${mode === 'load' ? 'Continue' : 'Choose a save slot'}</h1><p class="subtitle">Twelve independent local saves. Nothing leaves this browser.</p><div class="save-grid">${slots.map((game, index) => {
+  app.innerHTML = shell(`<button class="btn" data-action="title">← Main menu</button><div class="eyebrow">Local archive</div><h1 class="screen-title">${mode === 'load' ? 'Continue' : 'Choose a save slot'}</h1><p class="subtitle">Twelve independent local saves. Nothing leaves this browser.</p><div class="save-grid">${slots.map((game, index) => {
     const n = index + 1;
     if (!game) return `<article class="card save-slot empty"><h3>Slot ${n}</h3><p>Empty</p>${mode === 'new' ? `<button class="btn primary" data-action="creator" data-slot="${n}">Create here</button>` : ''}</article>`;
     if (game.unreadable) return `<article class="card save-slot bad"><h3>Slot ${n}</h3><p>Save unreadable</p><button class="btn" data-action="delete-save" data-slot="${n}">Delete</button></article>`;
     const p = game.characters[game.protagonistId];
-    return `<article class="card save-slot"><h3>${escapeHtml(p.name)}</h3><p>${pretty(p.lineage)} ${ARCHETYPES[p.archetype]?.name || p.archetype}</p><div class="meta"><span class="chip">LVL ${game.level}</span><span class="chip">REP ${game.streetRep}</span><span class="chip">N¥ ${game.wallet}</span></div><button class="btn primary" data-action="load-save" data-slot="${n}">Load slot ${n}</button><button class="btn" data-action="delete-save" data-slot="${n}">Delete</button></article>`;
-  }).join('')}</div>`, 'title');
+    return `<article class="card save-slot portrait-save"><img src="${portraitUrl(p)}" alt="${escapeHtml(p.name)}"><div><h3>${escapeHtml(p.name)}</h3><p>${pretty(p.lineage)} ${ARCHETYPES[p.archetype]?.name || p.archetype}</p><div class="meta"><span class="chip">LVL ${game.level}</span><span class="chip">REP ${game.streetRep}</span></div><button class="btn primary" data-action="load-save" data-slot="${n}">Load slot ${n}</button><button class="btn" data-action="delete-save" data-slot="${n}">Delete</button></div></article>`;
+  }).join('')}</div>`);
 }
 
 function previewStats() {
@@ -80,72 +82,112 @@ function previewStats() {
 }
 
 function renderCreator() {
-  const stats = previewStats();
-  app.innerHTML = shell(`<div class="eyebrow">Runner genesis</div><h1 class="screen-title">Create your character</h1><div class="creator-layout"><div><div class="creator-section"><label for="runner-name" class="eyebrow">Callsign</label><input id="runner-name" class="field" maxlength="24" value="${escapeHtml(state.draft.name)}"></div><div class="creator-section"><div class="eyebrow">Gender / pronouns</div><div class="choice-grid">${Object.entries(PRONOUNS).map(([id, p]) => `<button class="choice ${state.draft.gender === id ? 'selected' : ''}" data-action="choose" data-field="gender" data-value="${id}"><strong>${p.label}</strong><span>${p.subject}/${p.object}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Lineage</div><div class="choice-grid">${Object.values(LINEAGES).map((x) => `<button class="choice ${state.draft.lineage === x.id ? 'selected' : ''}" data-action="choose" data-field="lineage" data-value="${x.id}"><strong>${x.name}</strong><span>${x.description}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Archetype</div><div class="choice-grid">${Object.values(ARCHETYPES).map((x) => `<button class="choice ${state.draft.archetype === x.id ? 'selected' : ''}" data-action="choose" data-field="archetype" data-value="${x.id}"><strong>${x.icon} ${x.name}</strong><span>${x.role} · ${x.description}</span></button>`).join('')}</div></div><button class="btn primary" data-action="start-game">Enter Sable Reach</button></div><aside class="card"><div class="eyebrow">Live profile</div><h2>${ARCHETYPES[state.draft.archetype].name}</h2><p>${LINEAGES[state.draft.lineage].perk} · ${ARCHETYPES[state.draft.archetype].role}</p>${Object.entries(stats).map(([k, v]) => `<div class="statline"><span>${pretty(k)}</span><strong>${v}</strong></div>`).join('')}<h3>Starting kit</h3>${ARCHETYPES[state.draft.archetype].startingGear.map((id) => `<span class="chip">${item(id)?.name || pretty(id)}</span>`).join(' ')}</aside></div>`, 'saves-new');
+  const stats = previewStats(); const archetype = ARCHETYPES[state.draft.archetype]; const lineage = LINEAGES[state.draft.lineage];
+  app.innerHTML = shell(`<button class="btn" data-action="saves-new">← Save slots</button><div class="eyebrow">Runner genesis</div><h1 class="screen-title">Create your character</h1><div class="creator-layout v2"><section><div class="creator-section"><label for="runner-name" class="eyebrow">Callsign</label><input id="runner-name" class="field" maxlength="24" value="${escapeHtml(state.draft.name)}"></div><div class="creator-section"><div class="eyebrow">Gender / pronouns</div><div class="choice-grid">${Object.entries(PRONOUNS).map(([id, p]) => `<button class="choice ${state.draft.gender === id ? 'selected' : ''}" data-action="choose" data-field="gender" data-value="${id}"><strong>${p.label}</strong><span>${p.subject}/${p.object}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Lineage</div><div class="choice-grid">${Object.values(LINEAGES).map((x) => `<button class="choice ${state.draft.lineage === x.id ? 'selected' : ''}" data-action="choose" data-field="lineage" data-value="${x.id}"><strong>${x.name}</strong><span>${x.description}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Archetype</div><div class="archetype-grid">${Object.values(ARCHETYPES).map((x) => `<button class="archetype-card ${state.draft.archetype === x.id ? 'selected' : ''}" data-action="choose" data-field="archetype" data-value="${x.id}"><img src="assets/portraits/${x.id}.png" alt="${x.name}"><span><strong>${x.name}</strong><small>${x.role}</small></span></button>`).join('')}</div></div><button class="btn primary" data-action="start-game">Enter Sable Reach</button></section><aside class="character-sheet creator-sheet"><img class="sheet-portrait" src="assets/portraits/${archetype.id}.png" alt="${archetype.name}"><div class="sheet-body"><div class="eyebrow">Live profile</div><h2>${escapeHtml(state.draft.name || 'Unknown Runner')}</h2><p>${lineage.name} · ${archetype.name}</p><p class="subtitle">${lineage.perk} · ${archetype.role}</p><div class="stats-grid">${Object.entries(stats).map(([k, v]) => `<div class="statbox"><span>${pretty(k)}</span><strong>${v}</strong></div>`).join('')}</div><h3>Starting kit</h3><div class="meta">${archetype.startingGear.map((id) => `<span class="chip">${item(id)?.name || pretty(id)}</span>`).join('')}</div></div></aside></div>`);
+}
+
+function uniqueSites() {
+  const bySite = new Map();
+  for (const mission of state.game.missions.completed) bySite.set(mission.siteId || mission.id, mission);
+  return [...bySite.entries()].map(([siteId, mission]) => ({ siteId, mission }));
+}
+
+function cityNode(loc, index) {
+  return `<button class="map-node service node-${index + 1} ${state.location === loc.id ? 'selected' : ''}" data-action="open-location" data-location="${loc.id}"><span class="node-icon">${loc.icon}</span><span><strong>${loc.name}</strong><small>${loc.description}</small></span></button>`;
+}
+
+function missionNode(mission, index) {
+  return `<button class="map-node mission active-site mission-${index + 1}" data-action="open-mission" data-mission="${mission.id}"><span class="node-icon">⚠</span><span><strong>${escapeHtml(mission.title)}</strong><small>Active contract · Threat ${mission.threat}</small></span></button>`;
+}
+
+function completedNode(siteId, mission, index, activeSites) {
+  const active = activeSites.has(siteId);
+  return `<button class="map-node mission cleared-site cleared-${index + 1}" data-action="${active ? 'open-active-site' : 'repeat-mission'}" data-site="${siteId}" ${active ? `data-mission="${[...state.game.missions.active].reverse().find((m) => (m.siteId || m.id) === siteId)?.id}"` : ''}><span class="node-icon">${active ? '⚠' : '↻'}</span><span><strong>${escapeHtml(mission.title.replace(/ · Revisit \d+$/, ''))}</strong><small>${active ? 'Revisit active' : `Cleared site · Revisit ${Number(mission.repeatCount || 0) + 1}`}</small></span></button>`;
 }
 
 function renderCity() {
-  const active = state.game.missions.active;
-  app.innerHTML = shell(`<div class="eyebrow">Sable Reach // City network</div><h1 class="screen-title">Night belongs to the prepared</h1><p class="subtitle">Choose a district service, prepare your squad or deploy to an active contract.</p><div class="city-grid">${CITY_LOCATIONS.map((loc) => `<article class="card location"><div class="location-icon">${loc.icon}</div><h2>${loc.name}</h2><p>${loc.description}</p><button class="btn primary" data-action="open-location" data-location="${loc.id}">Enter</button></article>`).join('')}${active.map((mission) => `<article class="card location"><div class="location-icon">⚠</div><h2>${escapeHtml(mission.title)}</h2><p>${escapeHtml(mission.objective)}</p><div class="meta"><span class="chip">THREAT ${mission.threat}</span><span class="chip">N¥ ${mission.pay}</span></div><button class="btn primary" data-action="open-mission" data-mission="${mission.id}">Deploy</button></article>`).join('')}</div><div class="menu"><button class="btn" data-action="save">Save game</button><button class="btn" data-action="title">Main menu</button></div>`, null);
+  const activeSites = new Set(state.game.missions.active.map((m) => m.siteId || m.id));
+  const completed = uniqueSites();
+  const panel = state.location ? renderLocationPanel(state.location) : state.missionId ? renderMissionPanel() : '';
+  app.innerHTML = shell(`<section class="city-stage"><div class="city-heading"><div><div class="eyebrow">Sable Reach // live city network</div><h1 class="screen-title">Choose your next move</h1></div><div class="menu"><button class="btn" data-action="save">Save</button><button class="btn" data-action="title">Main menu</button></div></div><div class="city-map"><div class="city-map-glow"></div><div class="district-label north">NORTH STACK</div><div class="district-label south">FLOODLINE</div><div class="district-label east">ASH MARKET</div>${CITY_LOCATIONS.map(cityNode).join('')}${state.game.missions.active.filter((m) => !state.game.missions.completed.some((c) => (c.siteId || c.id) === (m.siteId || m.id))).map(missionNode).join('')}${completed.map((x, i) => completedNode(x.siteId, x.mission, i, activeSites)).join('')}<div class="map-legend"><span><i class="dot service-dot"></i> City service</span><span><i class="dot active-dot"></i> Active encounter</span><span><i class="dot repeat-dot"></i> Repeatable site</span></div></div>${panel}</section>`);
 }
 
 function itemCard(entry, action = 'buy-item', price = entry.price) {
   const details = entry.kind === 'weapon' ? `${entry.category} · POW ${entry.power} · RNG ${entry.range}` : entry.kind === 'armour' ? `DR ${entry.dr} · EVA ${entry.evasion >= 0 ? '+' : ''}${entry.evasion}` : entry.kind === 'cyberware' ? `Glyph debt ${entry.debt}` : Object.entries(entry.effect || {}).map(([k, v]) => `${pretty(k)} ${v}`).join(' · ');
-  return `<article class="card"><h3>${entry.name}</h3><p>${details}</p><div class="meta"><span class="chip">Tier ${entry.tier || 1}</span><span class="price">N¥ ${price}</span></div><button class="btn" data-action="${action}" data-item="${entry.id}" data-price="${price}">Acquire</button></article>`;
+  return `<article class="card item-card"><h3>${entry.name}</h3><p>${details}</p><div class="meta"><span class="chip">Tier ${entry.tier || 1}</span><span class="price">N¥ ${price}</span></div><button class="btn" data-action="${action}" data-item="${entry.id}" data-price="${price}">Acquire</button></article>`;
 }
 
 function characterPicker(selectedId = state.selectedCharacterId || state.game.protagonistId) {
-  return `<div class="choice-grid">${Object.values(state.game.characters).map((c) => `<button class="choice ${selectedId === c.id ? 'selected' : ''}" data-action="select-character" data-character="${c.id}"><strong>${escapeHtml(c.name)}</strong><span>${ARCHETYPES[c.archetype]?.name || c.role} · HP ${c.hp}/${c.maxHp}</span></button>`).join('')}</div>`;
+  return `<div class="portrait-picker">${Object.values(state.game.characters).map((c) => `<button class="portrait-choice ${selectedId === c.id ? 'selected' : ''}" data-action="select-character" data-character="${c.id}"><img src="${portraitUrl(c)}" alt="${escapeHtml(c.name)}"><span><strong>${escapeHtml(c.name)}</strong><small>HP ${c.hp}/${c.maxHp}</small></span></button>`).join('')}</div>`;
 }
 
-function renderLocation(id) {
+function characterSheet(character, includeInventory = false) {
+  const weapon = item(character.equipment.weapon); const armour = item(character.equipment.armour);
+  const inventory = state.game.inventory.map((id, index) => ({ entry: item(id), index })).filter((x) => x.entry && ['weapon', 'armour'].includes(x.entry.kind));
+  return `<article class="character-sheet"><img class="sheet-portrait" src="${portraitUrl(character)}" alt="Portrait of ${escapeHtml(character.name)}"><div class="sheet-body"><div class="eyebrow">Character sheet</div><h2>${escapeHtml(character.name)}</h2><p>${pretty(character.lineage)} · ${ARCHETYPES[character.archetype]?.name || character.role} · Level ${character.level}</p><div class="vitals"><span>HP ${character.hp}/${character.maxHp}</span><i><b style="width:${Math.round(character.hp / character.maxHp * 100)}%"></b></i></div><div class="equipment-slots"><div class="equip-slot"><span>Weapon</span><strong>${weapon?.name || 'Unarmed'}</strong>${weapon ? `<small>POW ${weapon.power} · RNG ${weapon.range}</small><button class="mini-btn" data-action="unequip" data-character="${character.id}" data-slot="weapon">Unequip</button>` : ''}</div><div class="equip-slot"><span>Armour</span><strong>${armour?.name || 'No armour'}</strong>${armour ? `<small>DR ${armour.dr} · EVA ${armour.evasion >= 0 ? '+' : ''}${armour.evasion}</small><button class="mini-btn" data-action="unequip" data-character="${character.id}" data-slot="armour">Unequip</button>` : ''}</div></div><div class="stats-grid compact">${Object.entries(character.stats).map(([k, v]) => `<div class="statbox"><span>${pretty(k)}</span><strong>${v}</strong></div>`).join('')}</div>${includeInventory ? `<h3>Shared equipment — click once to equip</h3><div class="loadout-list">${inventory.map(({ entry, index }) => `<button class="loadout-item" data-action="equip" data-index="${index}" data-character="${character.id}"><span><strong>${entry.name}</strong><small>${entry.kind === 'weapon' ? `POW ${entry.power} · RNG ${entry.range}` : `DR ${entry.dr} · EVA ${entry.evasion}`}</small></span><b>Equip</b></button>`).join('') || '<p class="subtitle">No spare weapons or armour.</p>'}</div>` : ''}</div></article>`;
+}
+
+function panelFrame(title, eyebrow, body) {
+  return `<section class="city-panel"><button class="panel-close" data-action="close-panel" aria-label="Close">×</button><div class="eyebrow">${eyebrow}</div><h1>${title}</h1>${body}</section>`;
+}
+
+function renderLocationPanel(id) {
   state.location = id; const selectedId = state.selectedCharacterId || state.game.protagonistId; state.selectedCharacterId = selectedId;
-  let content = '';
+  let body = '';
   if (id === 'club') {
     if (!state.game.missions.offered.length) { state.game.missions.offered = generateMissionOffers(state.game, 3); persist(); }
     const hired = new Set(Object.values(state.game.characters).map((c) => c.templateId).filter(Boolean));
-    content = `<div class="eyebrow">Contracts & talent</div><h1 class="screen-title">The Glass Choir</h1><p class="subtitle">Everyone here needs something stolen, protected or erased.</p><h2>Available contracts</h2><div class="grid cols-3">${state.game.missions.offered.map((m) => `<article class="card"><h3>${m.title}</h3><p>${m.objective}</p><div class="meta"><span class="chip">Threat ${m.threat}</span><span class="price">N¥ ${m.pay}</span><span class="chip">+${m.rep} REP</span></div><button class="btn primary" data-action="accept-mission" data-mission="${m.id}">Accept</button></article>`).join('') || '<p>No contracts tonight.</p>'}</div><h2>Recruitable runners</h2><div class="grid cols-4">${Object.values(RECRUITS).map((r) => `<article class="card ${hired.has(r.id) ? 'empty' : ''}"><h3>${r.name}</h3><p>${r.template} · ${r.role}</p><div class="meta"><span class="chip">${r.ability}</span><span class="price">N¥ ${r.hire}</span></div><button class="btn" data-action="recruit" data-recruit="${r.id}" ${hired.has(r.id) ? 'disabled' : ''}>${hired.has(r.id) ? 'Already hired' : 'Recruit'}</button></article>`).join('')}</div>`;
+    body = `<p class="subtitle">Accept contracts to place new encounter sites directly on the city map.</p><h2>Contracts</h2><div class="grid cols-3">${state.game.missions.offered.map((m) => `<article class="card"><h3>${m.title}</h3><p>${m.objective}</p><div class="meta"><span class="chip">Threat ${m.threat}</span><span class="price">N¥ ${m.pay}</span></div><button class="btn primary" data-action="accept-mission" data-mission="${m.id}">Add site to map</button></article>`).join('') || '<p>No contracts tonight.</p>'}</div><h2>Recruitable runners</h2><div class="grid cols-4">${Object.values(RECRUITS).map((r) => `<article class="card recruit-card ${hired.has(r.id) ? 'empty' : ''}"><img src="assets/portraits/${r.id}.png" alt="${r.name}"><h3>${r.name}</h3><p>${r.template} · ${r.role}</p><button class="btn" data-action="recruit" data-recruit="${r.id}" ${hired.has(r.id) ? 'disabled' : ''}>${hired.has(r.id) ? 'Already hired' : `Recruit · N¥ ${r.hire}`}</button></article>`).join('')}</div>`;
   } else if (id === 'street-doc') {
     const c = state.game.characters[selectedId];
-    content = `<div class="eyebrow">Trauma medicine & chrome</div><h1 class="screen-title">Morrow Clinic</h1>${characterPicker()}<h2>Selected: ${escapeHtml(c.name)}</h2><article class="card"><h3>Instant reconstruction</h3><p>Restore ${c.maxHp - c.hp} HP and clear temporary conditions.</p><button class="btn primary" data-action="heal" data-character="${c.id}">Heal · N¥ ${(c.maxHp - c.hp) * 3}</button></article><h2>Cyber augmentation</h2><div class="grid cols-4">${Object.values(CYBERWARE).map((x) => `<article class="card ${c.cyberware.includes(x.id) ? 'empty' : ''}"><h3>${x.name}</h3><p>${Object.entries(x.effect).map(([k, v]) => `${pretty(k)} ${v}`).join(' · ')}</p><div class="meta"><span class="chip">Debt ${x.debt}</span><span class="price">N¥ ${x.price}</span></div><button class="btn" data-action="install-cyber" data-cyber="${x.id}" data-character="${c.id}" ${c.cyberware.includes(x.id) ? 'disabled' : ''}>${c.cyberware.includes(x.id) ? 'Installed' : 'Install'}</button></article>`).join('')}</div>`;
+    body = `${characterPicker()}${characterSheet(c)}<h2>Medical services</h2><button class="btn primary" data-action="heal" data-character="${c.id}">Restore ${c.maxHp - c.hp} HP · N¥ ${(c.maxHp - c.hp) * 3}</button><h2>Cyber augmentation</h2><div class="grid cols-4">${Object.values(CYBERWARE).map((x) => `<article class="card"><h3>${x.name}</h3><p>${Object.entries(x.effect).map(([k, v]) => `${pretty(k)} ${v}`).join(' · ')}</p><button class="btn" data-action="install-cyber" data-cyber="${x.id}" data-character="${c.id}" ${c.cyberware.includes(x.id) ? 'disabled' : ''}>${c.cyberware.includes(x.id) ? 'Installed' : `Install · N¥ ${x.price}`}</button></article>`).join('')}</div>`;
   } else if (id === 'pawnshop') {
     const deals = getPawnDeals(state.game.seed, Date.now(), Object.values(ITEMS), 6);
-    content = `<div class="eyebrow">Rotates every four hours</div><h1 class="screen-title">Odd Mercy</h1><p class="subtitle">No provenance. No returns. Some pieces never appear anywhere else.</p><div class="grid cols-3">${deals.map((x) => itemCard(x, 'buy-item', Math.max(1, Math.round(x.price * (1 - x.discount))))).join('')}</div>`;
+    body = `<p class="subtitle">Rotating relics. New stock every four hours.</p><div class="grid cols-3">${deals.map((x) => itemCard(x, 'buy-item', Math.max(1, Math.round(x.price * (1 - x.discount))))).join('')}</div>`;
   } else if (id === 'black-market') {
     const maxTier = getReputationTier(state.game.streetRep).maxThreat + 1;
-    content = `<div class="eyebrow">Weapons · armour · chemistry</div><h1 class="screen-title">Night Exchange</h1><div class="grid cols-4">${Object.values(ITEMS).filter((x) => (x.tier || 1) <= maxTier).map((x) => itemCard(x)).join('')}</div>`;
+    body = `<div class="grid cols-4">${Object.values(ITEMS).filter((x) => (x.tier || 1) <= maxTier).map((x) => itemCard(x)).join('')}</div>`;
   } else if (id === 'hq') {
-    const active = new Set(state.game.squad.active);
-    content = `<div class="eyebrow">Squad & loadout</div><h1 class="screen-title">Covenant HQ</h1><p class="subtitle">Maximum six active runners. Reserves retain health, experience and equipment.</p><div class="grid cols-3">${Object.values(state.game.characters).map((c) => `<article class="card ${active.has(c.id) ? 'selected' : ''}"><h3>${escapeHtml(c.name)}</h3><p>${ARCHETYPES[c.archetype]?.name || c.role} · HP ${c.hp}/${c.maxHp}</p><div class="meta"><span class="chip">${active.has(c.id) ? 'ACTIVE' : 'RESERVE'}</span><span class="chip">${item(c.equipment.weapon)?.name}</span></div>${c.id === state.game.protagonistId ? '<span class="good">Protagonist · always active</span>' : `<button class="btn" data-action="toggle-squad" data-character="${c.id}">${active.has(c.id) ? 'Move to reserve' : 'Activate'}</button>`}</article>`).join('')}</div><h2>Shared inventory</h2><div class="grid cols-4">${state.game.inventory.map((id, index) => { const x = item(id); return x ? `<article class="card"><h3>${x.name}</h3><p>${pretty(x.kind)}</p>${x.kind === 'weapon' || x.kind === 'armour' ? `<button class="btn" data-action="equip" data-index="${index}" data-character="${selectedId}">Equip to selected runner</button>` : ''}</article>` : ''; }).join('') || '<p>Inventory empty.</p>'}</div><h2>Loadout target</h2>${characterPicker(selectedId)}`;
+    const active = new Set(state.game.squad.active); const c = state.game.characters[selectedId];
+    body = `<p class="subtitle">Select a portrait. Equipment changes take one click and preserve the old item.</p>${characterPicker(selectedId)}${characterSheet(c, true)}<h2>Squad deployment</h2><div class="squad-strip">${Object.values(state.game.characters).map((x) => `<article class="squad-card ${active.has(x.id) ? 'active' : ''}"><img src="${portraitUrl(x)}" alt="${escapeHtml(x.name)}"><div><strong>${escapeHtml(x.name)}</strong><small>${active.has(x.id) ? 'ACTIVE' : 'RESERVE'}</small></div>${x.id === state.game.protagonistId ? '<span class="good">Leader</span>' : `<button class="mini-btn" data-action="toggle-squad" data-character="${x.id}">${active.has(x.id) ? 'Reserve' : 'Activate'}</button>`}</article>`).join('')}</div>`;
   } else if (id === 'armoury') {
     const c = state.game.characters[selectedId]; const w = WEAPONS[c.equipment.weapon]; const a = ARMOURS[c.equipment.armour];
-    content = `<div class="eyebrow">Modification & ammunition</div><h1 class="screen-title">The Crucible</h1>${characterPicker(selectedId)}<div class="grid cols-2"><article class="card"><h3>${w.name}</h3><p>Weapon upgrades: ${(state.game.upgrades[w.id] || []).map(pretty).join(', ') || 'None'}</p><button class="btn" data-action="upgrade" data-item="${w.id}" data-mod="smartlink">Smartlink · N¥ 250</button><button class="btn" data-action="upgrade" data-item="${w.id}" data-mod="overpressure">Overpressure · N¥ 250</button></article><article class="card"><h3>${a.name}</h3><p>Armour upgrades: ${(state.game.upgrades[a.id] || []).map(pretty).join(', ') || 'None'}</p><button class="btn" data-action="upgrade" data-item="${a.id}" data-mod="reactive-weave">Reactive Weave · N¥ 250</button></article></div><h2>Special ammunition</h2><div class="grid cols-3">${Object.values(AMMO_TYPES).filter((x) => x.id !== 'standard').map((x) => `<article class="card"><h3>${x.name}</h3><p>Armour ignore ${x.armourIgnore} · Damage ${x.damageMod >= 0 ? '+' : ''}${x.damageMod}${x.status ? ' · Stuns 1 round' : ''}</p><div class="price">Stock: ${state.game.ammo[x.id] || 0}</div><button class="btn" data-action="buy-ammo" data-ammo="${x.id}">Buy 6 · N¥ 90</button></article>`).join('')}</div>`;
+    body = `${characterPicker(selectedId)}${characterSheet(c)}<div class="grid cols-2">${w ? `<article class="card"><h3>${w.name}</h3><p>Mods: ${(state.game.upgrades[w.id] || []).map(pretty).join(', ') || 'None'}</p><button class="btn" data-action="upgrade" data-item="${w.id}" data-mod="smartlink">Smartlink · N¥ 250</button></article>` : ''}${a ? `<article class="card"><h3>${a.name}</h3><p>Mods: ${(state.game.upgrades[a.id] || []).map(pretty).join(', ') || 'None'}</p><button class="btn" data-action="upgrade" data-item="${a.id}" data-mod="reactive-weave">Reactive Weave · N¥ 250</button></article>` : ''}</div><h2>Special ammunition</h2><div class="grid cols-3">${Object.values(AMMO_TYPES).filter((x) => x.id !== 'standard').map((x) => `<article class="card"><h3>${x.name}</h3><p>Armour ignore ${x.armourIgnore} · Damage ${x.damageMod >= 0 ? '+' : ''}${x.damageMod}</p><button class="btn" data-action="buy-ammo" data-ammo="${x.id}">Buy 6 · N¥ 90</button></article>`).join('')}</div>`;
   }
-  app.innerHTML = shell(content, 'city');
+  const names = { club: 'The Glass Choir', 'street-doc': 'Morrow Clinic', pawnshop: 'Odd Mercy', 'black-market': 'Night Exchange', hq: 'Covenant HQ', armoury: 'The Crucible' };
+  return panelFrame(names[id], CITY_LOCATIONS.find((x) => x.id === id)?.description || 'City service', body);
 }
 
-function renderMission() {
+function renderMissionPanel() {
   const mission = state.game.missions.active.find((m) => m.id === state.missionId);
-  if (!mission) { state.screen = 'city'; return render(); }
-  app.innerHTML = shell(`<div class="eyebrow">Active contract</div><h1 class="screen-title">${escapeHtml(mission.title)}</h1><p class="subtitle">${escapeHtml(mission.objective)}</p><div class="grid cols-3"><article class="card"><h3>Threat</h3><div class="reward">${mission.threat}</div></article><article class="card"><h3>Payment</h3><div class="reward">N¥ ${mission.pay}</div></article><article class="card"><h3>Reputation</h3><div class="reward">+${mission.rep}</div></article></div><h2>Deployment team</h2><div class="grid cols-3">${state.game.squad.active.map((id) => { const c = state.game.characters[id]; return `<article class="card"><h3>${escapeHtml(c.name)}</h3><p>${ARCHETYPES[c.archetype].name} · HP ${c.hp}/${c.maxHp}</p></article>`; }).join('')}</div><button class="btn primary" data-action="start-mission" data-mission="${mission.id}">Begin tactical deployment</button>`, 'city');
+  if (!mission) return '';
+  const body = `<p class="subtitle">${escapeHtml(mission.objective)}</p><div class="grid cols-3"><article class="card"><h3>Threat</h3><div class="reward">${mission.threat}</div></article><article class="card"><h3>Payment</h3><div class="reward">N¥ ${mission.pay}</div></article><article class="card"><h3>Reputation</h3><div class="reward">+${mission.rep}</div></article></div><h2>Deployment team</h2><div class="squad-strip">${state.game.squad.active.map((id) => { const c = state.game.characters[id]; return `<article class="squad-card active"><img src="${portraitUrl(c)}" alt="${escapeHtml(c.name)}"><div><strong>${escapeHtml(c.name)}</strong><small>HP ${c.hp}/${c.maxHp}</small></div></article>`; }).join('')}</div><button class="btn primary deploy-btn" data-action="start-mission" data-mission="${mission.id}">Enter encounter</button>`;
+  return panelFrame(escapeHtml(mission.title), mission.repeatCount ? `Repeatable site // run ${mission.repeatCount}` : 'Active encounter', body);
+}
+
+function actorSprite(unit) {
+  const player = unit.team === 'player';
+  const portrait = player ? `style="--face:url('${portraitUrl(unit)}')"` : '';
+  return `<span class="actor ${player ? `player ${unit.archetype || ''}` : 'enemy'}" ${portrait}><span class="actor-shadow"></span><span class="actor-body"><i class="actor-head"></i><i class="actor-torso"></i><i class="actor-arm left"></i><i class="actor-arm right"></i><i class="actor-leg left"></i><i class="actor-leg right"></i></span><span class="actor-name">${escapeHtml(unit.name)}</span><span class="hpbar"><i style="width:${Math.round(unit.hp / unit.maxHp * 100)}%"></i></span></span>`;
 }
 
 function renderCombat() {
   const combat = state.game.combat; if (!combat) { state.screen = 'city'; return render(); }
   if (combat.result) return renderCombatResult(combat);
   if (!state.selectedUnitId || !combat.units.some((u) => u.id === state.selectedUnitId && u.team === 'player' && u.hp > 0)) state.selectedUnitId = combat.units.find((u) => u.team === 'player' && u.hp > 0)?.id;
-  const selected = combat.units.find((u) => u.id === state.selectedUnitId);
+  const selected = combat.units.find((u) => u.id === state.selectedUnitId); const ranges = getCombatRanges(combat, state.selectedUnitId);
+  const moves = new Set(ranges.moveTiles.map((p) => `${p.x},${p.y}`)); const attacks = new Set(ranges.attackTiles.map((p) => `${p.x},${p.y}`));
   const tiles = [];
   for (let y = 0; y < combat.map.height; y++) for (let x = 0; x < combat.map.width; x++) {
-    const unit = combat.units.find((u) => u.hp > 0 && u.x === x && u.y === y); const cover = combat.map.cover.some((p) => p.x === x && p.y === y); const hazard = combat.map.hazards.some((p) => p.x === x && p.y === y);
-    tiles.push(`<button class="tile ${cover ? 'cover' : ''} ${hazard ? 'hazard' : ''}" data-action="combat-tile" data-x="${x}" data-y="${y}" ${unit ? `data-unit="${unit.id}"` : ''} aria-label="Tile ${x + 1},${y + 1}${unit ? ` ${escapeHtml(unit.name)}` : ''}">${unit ? `<span class="unit ${unit.team === 'enemy' ? 'enemy' : ''} ${unit.id === selected?.id ? 'selected' : ''}">${unit.team === 'enemy' ? '☠' : escapeHtml(unit.name.slice(0, 2).toUpperCase())}<span class="hpbar"><i style="width:${Math.round(unit.hp / unit.maxHp * 100)}%"></i></span></span>` : ''}</button>`);
+    const unit = combat.units.find((u) => u.hp > 0 && u.x === x && u.y === y); const cover = combat.map.cover.some((p) => p.x === x && p.y === y); const hazard = combat.map.hazards.some((p) => p.x === x && p.y === y); const key = `${x},${y}`;
+    tiles.push(`<button class="tile ${cover ? 'cover' : ''} ${hazard ? 'hazard' : ''} ${moves.has(key) ? 'move-range' : ''} ${attacks.has(key) ? 'attack-range' : ''} ${unit?.id === selected?.id ? 'selected-unit' : ''}" data-action="combat-tile" data-x="${x}" data-y="${y}" ${unit ? `data-unit="${unit.id}"` : ''} aria-label="Tile ${x + 1},${y + 1}${unit ? ` ${escapeHtml(unit.name)}` : ''}">${cover ? '<span class="cover-object"></span>' : ''}${hazard ? '<span class="hazard-object">ϟ</span>' : ''}${unit ? actorSprite(unit) : ''}</button>`);
   }
-  app.innerHTML = shell(`<div class="eyebrow">Round ${combat.round} // ${combat.phase} phase</div><h1 class="screen-title">Tactical grid</h1><div class="combat-layout"><div class="battlefield">${tiles.join('')}</div><aside class="combat-side"><article class="card"><h3>${selected ? escapeHtml(selected.name) : 'No unit'}</h3><p>${selected ? `HP ${selected.hp}/${selected.maxHp} · AP ${selected.ap} · ${item(selected.equipment.weapon)?.name}` : ''}</p><div class="combat-actions"><button class="btn" data-action="ability">Use ability</button><button class="btn" data-action="use-stim">Use Stitchfoam</button><button class="btn primary" data-action="end-turn">End turn</button></div></article><div><div class="eyebrow">Ammunition</div>${Object.values(AMMO_TYPES).map((x) => `<button class="btn ${state.ammo === x.id ? 'primary' : ''}" data-action="select-ammo" data-ammo="${x.id}">${x.name} (${state.game.ammo[x.id] ?? 0})</button>`).join(' ')}</div><ol class="combat-log" aria-live="polite">${combat.log.slice(-30).reverse().map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ol><p class="subtitle">Tap your runner, then an adjacent tile to move or an enemy in range to attack.</p></aside></div>`, null);
+  app.innerHTML = shell(`<div class="combat-header"><div><div class="eyebrow">Round ${combat.round} // ${combat.phase} phase</div><h1 class="screen-title">${escapeHtml(state.game.missions.active.find((m) => m.id === combat.missionId)?.title || 'Encounter')}</h1></div><div class="range-legend"><span class="move-key">Move</span><span class="attack-key">Attack</span></div></div><div class="combat-layout isometric"><div class="battlefield">${tiles.join('')}</div><aside class="combat-side">${selected ? `<article class="combat-character"><img src="${portraitUrl(selected)}" alt="${escapeHtml(selected.name)}"><div><h3>${escapeHtml(selected.name)}</h3><p>HP ${selected.hp}/${selected.maxHp} · AP ${selected.ap}</p><strong>${item(selected.equipment.weapon)?.name || 'Unarmed'}</strong></div></article>` : ''}<div class="combat-actions"><button class="btn" data-action="ability">Ability</button><button class="btn" data-action="use-stim">Stitchfoam</button><button class="btn primary" data-action="end-turn">End turn</button></div><div><div class="eyebrow">Ammunition</div><div class="ammo-row">${Object.values(AMMO_TYPES).map((x) => `<button class="mini-btn ${state.ammo === x.id ? 'selected' : ''}" data-action="select-ammo" data-ammo="${x.id}">${x.name} · ${state.game.ammo[x.id] ?? 0}</button>`).join('')}</div></div><ol class="combat-log" aria-live="polite">${combat.log.slice(-20).reverse().map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ol><p class="subtitle">Select a runner. Cyan tiles show movement; red targets are in weapon range.</p></aside></div>`);
 }
 
 function renderCombatResult(combat) {
   const mission = state.game.missions.active.find((m) => m.id === combat.missionId);
-  app.innerHTML = shell(`<div class="eyebrow">Contract resolved</div><h1 class="screen-title">${combat.result === 'victory' ? 'Victory' : 'Squad down'}</h1><p class="subtitle">${combat.result === 'victory' ? 'The district remembers what happened here.' : 'Your reserve team recovered the wounded. Reputation takes the bruise.'}</p>${mission && combat.result === 'victory' ? `<div class="grid cols-3"><article class="card"><h3>Payment</h3><div class="reward">N¥ ${mission.pay}</div></article><article class="card"><h3>Experience</h3><div class="reward">${mission.xp} XP</div></article><article class="card"><h3>Street reputation</h3><div class="reward">+${mission.rep}</div></article></div>` : ''}<button class="btn primary" data-action="resolve-combat">Return to Sable Reach</button>`, null);
+  app.innerHTML = shell(`<section class="result-screen"><div class="eyebrow">Encounter resolved</div><h1 class="screen-title">${combat.result === 'victory' ? 'Victory' : 'Squad down'}</h1><p class="subtitle">${combat.result === 'victory' ? 'This location remains on the city map and can be revisited for reduced rewards.' : 'Your reserve team recovered the wounded.'}</p>${mission && combat.result === 'victory' ? `<div class="grid cols-3"><article class="card"><h3>Payment</h3><div class="reward">N¥ ${mission.pay}</div></article><article class="card"><h3>Experience</h3><div class="reward">${mission.xp} XP</div></article><article class="card"><h3>Street reputation</h3><div class="reward">+${mission.rep}</div></article></div>` : ''}<button class="btn primary" data-action="resolve-combat">Return to city map</button></section>`);
 }
 
 function render() {
@@ -154,8 +196,6 @@ function render() {
   else if (state.screen === 'saves-new') renderSaves('new');
   else if (state.screen === 'creator') renderCreator();
   else if (state.screen === 'city') renderCity();
-  else if (state.screen === 'location') renderLocation(state.location);
-  else if (state.screen === 'mission') renderMission();
   else if (state.screen === 'combat') renderCombat();
 }
 
@@ -171,23 +211,25 @@ app.addEventListener('click', (event) => {
     else if (action === 'saves-new') { state.screen = 'saves-new'; render(); }
     else if (action === 'creator') { state.activeSlot = Number(button.dataset.slot); state.screen = 'creator'; render(); }
     else if (action === 'choose') { keepDraftName(); state.draft[button.dataset.field] = button.dataset.value; render(); }
-    else if (action === 'start-game') { keepDraftName(); state.game = createNewGame(state.draft); state.screen = 'city'; persist(); render(); }
+    else if (action === 'start-game') { keepDraftName(); state.game = createNewGame(state.draft); state.screen = 'city'; state.location = null; persist(); render(); }
     else if (action === 'load-save') { const decoded = decodeSave(localStorage.getItem(`neon-covenant-save-${button.dataset.slot}`)); if (!decoded.ok) throw new Error(decoded.error); state.game = decoded.game; state.activeSlot = Number(button.dataset.slot); state.screen = state.game.combat ? 'combat' : 'city'; render(); }
     else if (action === 'delete-save') { if (confirm(`Delete save slot ${button.dataset.slot}?`)) { deleteSlot(Number(button.dataset.slot)); render(); } }
     else if (action === 'save') persist(true);
-    else if (action === 'city') { state.screen = 'city'; render(); }
-    else if (action === 'open-location') { state.location = button.dataset.location; state.screen = 'location'; render(); }
+    else if (action === 'city' || action === 'close-panel') { state.location = null; state.missionId = null; state.screen = state.game ? 'city' : 'title'; render(); }
+    else if (action === 'open-location') { state.location = button.dataset.location; state.missionId = null; state.screen = 'city'; render(); }
     else if (action === 'select-character') { state.selectedCharacterId = button.dataset.character; render(); }
-    else if (action === 'accept-mission') { state.game = acceptMission(state.game, button.dataset.mission); persist(); notify('Contract added to the city map.'); }
+    else if (action === 'accept-mission') { state.game = acceptMission(state.game, button.dataset.mission); state.location = null; persist(); notify('Encounter site added to the city map.'); }
     else if (action === 'recruit') { state.game = recruitCharacter(state.game, button.dataset.recruit); persist(); notify('Recruit joined the HQ reserve.'); }
     else if (action === 'heal') { state.game = healAtDoc(state.game, button.dataset.character); persist(); notify('Reconstruction complete.'); }
     else if (action === 'install-cyber') { state.game = installCyberware(state.game, button.dataset.character, button.dataset.cyber); persist(); notify('Augmentation installed.'); }
     else if (action === 'buy-item') { state.game = purchaseItem(state.game, button.dataset.item, Number(button.dataset.price)); persist(); notify(`${item(button.dataset.item).name} acquired.`); }
-    else if (action === 'toggle-squad') { const id = button.dataset.character; const active = [...state.game.squad.active]; const next = active.includes(id) ? active.filter((x) => x !== id) : [...active, id]; state.game = setActiveSquad(state.game, next); persist(); render(); }
-    else if (action === 'equip') { const index = Number(button.dataset.index); const target = state.game.characters[button.dataset.character]; const newId = state.game.inventory[index]; const x = item(newId); const slot = x.kind === 'weapon' ? 'weapon' : 'armour'; const old = target.equipment[slot]; target.equipment[slot] = newId; state.game.inventory.splice(index, 1); if (old) state.game.inventory.push(old); if (slot === 'armour') target.armour = ARMOURS[newId].dr; persist(); render(); }
+    else if (action === 'toggle-squad') { const id = button.dataset.character; const active = [...state.game.squad.active]; state.game = setActiveSquad(state.game, active.includes(id) ? active.filter((x) => x !== id) : [...active, id]); persist(); render(); }
+    else if (action === 'equip') { state.game = equipItem(state.game, button.dataset.character, Number(button.dataset.index)); persist(); render(); }
+    else if (action === 'unequip') { state.game = unequipItem(state.game, button.dataset.character, button.dataset.slot); persist(); render(); }
     else if (action === 'upgrade') { if (state.game.wallet < 250) throw new Error('Insufficient Neon Yen'); state.game.wallet -= 250; state.game.upgrades[button.dataset.item] = Array.from(new Set([...(state.game.upgrades[button.dataset.item] || []), button.dataset.mod])); persist(); notify('Modification installed.'); }
     else if (action === 'buy-ammo') { if (state.game.wallet < 90) throw new Error('Insufficient Neon Yen'); state.game.wallet -= 90; state.game.ammo[button.dataset.ammo] = (state.game.ammo[button.dataset.ammo] || 0) + 6; persist(); render(); }
-    else if (action === 'open-mission') { state.missionId = button.dataset.mission; state.screen = 'mission'; render(); }
+    else if (action === 'open-mission' || action === 'open-active-site') { state.missionId = button.dataset.mission; state.location = null; state.screen = 'city'; render(); }
+    else if (action === 'repeat-mission') { state.game = repeatMission(state.game, button.dataset.site); const run = state.game.missions.active.find((m) => (m.siteId || m.id) === button.dataset.site); state.missionId = run.id; state.location = null; persist(); render(); }
     else if (action === 'start-mission') { const mission = state.game.missions.active.find((m) => m.id === button.dataset.mission); state.game.combat = createCombat(state.game, mission); state.selectedUnitId = state.game.protagonistId; state.screen = 'combat'; persist(); render(); }
     else if (action === 'select-ammo') { if ((state.game.ammo[button.dataset.ammo] || 0) <= 0) throw new Error('No ammunition remaining'); state.ammo = button.dataset.ammo; render(); }
     else if (action === 'combat-tile') {
@@ -200,7 +242,7 @@ app.addEventListener('click', (event) => {
     else if (action === 'end-turn') { state.game.combat = endPlayerTurn(state.game.combat); persist(); render(); }
     else if (action === 'use-stim') { const index = state.game.inventory.indexOf('stitchfoam'); if (index < 0) throw new Error('No Stitchfoam in inventory'); state.game.combat = useCombatItem(state.game.combat, state.selectedUnitId, 'stitchfoam'); state.game.inventory.splice(index, 1); persist(); render(); }
     else if (action === 'ability') { const combat = state.game.combat; const u = combat.units.find((x) => x.id === state.selectedUnitId); if (!u || u.ap < 1) throw new Error('Not enough AP'); if (u.archetype === 'shaman') { u.hp = Math.min(u.maxHp, u.hp + 12); combat.log.push(`${u.name} invoked Spirit Mend.`); } else if (u.archetype === 'hacker') { u.ap += 1; combat.log.push(`${u.name} triggered Ghost Protocol: +1 AP.`); } else { u.armour += 3; combat.log.push(`${u.name} raised Kinetic Guard.`); } u.ap -= 1; persist(); render(); }
-    else if (action === 'resolve-combat') { const combat = state.game.combat; if (combat.result === 'victory') state.game = resolveMissionVictory(state.game, combat.missionId, combat.units); else { state.game.streetRep = Math.max(0, state.game.streetRep - 8); for (const id of state.game.squad.active) state.game.characters[id].hp = Math.max(1, state.game.characters[id].hp); } state.game.combat = null; state.screen = 'city'; persist(); render(); }
+    else if (action === 'resolve-combat') { const combat = state.game.combat; if (combat.result === 'victory') state.game = resolveMissionVictory(state.game, combat.missionId, combat.units); else { state.game.streetRep = Math.max(0, state.game.streetRep - 8); for (const id of state.game.squad.active) state.game.characters[id].hp = Math.max(1, state.game.characters[id].hp); } state.game.combat = null; state.screen = 'city'; state.location = null; state.missionId = null; persist(); render(); }
   } catch (error) { notify(error.message, true); }
 });
 

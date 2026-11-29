@@ -111,8 +111,25 @@ export function generateMissionOffers(game, count = 3) {
 export function acceptMission(game, missionId) {
   const next = clone(game); const index = next.missions.offered.findIndex((mission) => mission.id === missionId);
   if (index < 0) throw new Error('Mission not offered');
-  const mission = next.missions.offered.splice(index, 1)[0]; mission.status = 'active'; next.missions.active.push(mission);
-  if (!next.missions.discoveredSites.includes(mission.id)) next.missions.discoveredSites.push(mission.id);
+  const mission = next.missions.offered.splice(index, 1)[0]; mission.status = 'active'; mission.siteId ||= mission.id; next.missions.active.push(mission);
+  if (!next.missions.discoveredSites.includes(mission.siteId)) next.missions.discoveredSites.push(mission.siteId);
+  return next;
+}
+
+export function repeatMission(game, siteId) {
+  if (game.missions.active.some((mission) => (mission.siteId || mission.id) === siteId)) throw new Error('Mission site is already active');
+  const history = game.missions.completed.filter((mission) => (mission.siteId || mission.id) === siteId);
+  if (!history.length) throw new Error('Mission site has not been completed');
+  const source = history.at(-1); const repeatCount = Math.max(...history.map((mission) => mission.repeatCount || 0)) + 1;
+  const next = clone(game);
+  const run = {
+    ...clone(source), id: `${siteId}-repeat-${repeatCount}`, siteId, repeatCount,
+    title: source.title.replace(/ · Revisit \d+$/, '') + ` · Revisit ${repeatCount}`,
+    pay: Math.max(40, Math.round(source.pay * .65)), xp: Math.max(20, Math.round(source.xp * .75)),
+    rep: Math.max(1, Math.round(source.rep * .25)), mapSeed: hashSeed(source.mapSeed, 'repeat', repeatCount),
+    status: 'active', claimed: false,
+  };
+  next.missions.active.push(run); next.updatedAt = Date.now();
   return next;
 }
 
@@ -133,6 +150,24 @@ export function purchaseItem(game, itemId, priceOverride = null) {
   const item = ITEMS[itemId]; if (!item) throw new Error('Unknown item'); const price = priceOverride ?? item.price;
   if (game.wallet < price) throw new Error('Insufficient Neon Yen');
   const next = clone(game); next.wallet -= price; next.inventory.push(itemId); return next;
+}
+
+export function equipItem(game, characterId, inventoryIndex) {
+  const character = game.characters[characterId]; const itemId = game.inventory[inventoryIndex]; const entry = ITEMS[itemId];
+  if (!character || !entry || !['weapon', 'armour'].includes(entry.kind)) throw new Error('Item cannot be equipped');
+  const next = clone(game); const target = next.characters[characterId]; const previous = target.equipment[entry.kind];
+  next.inventory.splice(inventoryIndex, 1); if (previous) next.inventory.push(previous);
+  target.equipment[entry.kind] = itemId; if (entry.kind === 'armour') target.armour = ARMOURS[itemId]?.dr || 0;
+  next.updatedAt = Date.now(); return next;
+}
+
+export function unequipItem(game, characterId, slot) {
+  if (!['weapon', 'armour'].includes(slot)) throw new Error('Invalid equipment slot');
+  const character = game.characters[characterId]; if (!character) throw new Error('Unknown character');
+  const next = clone(game); const target = next.characters[characterId]; const previous = target.equipment[slot];
+  if (!previous) return next;
+  next.inventory.push(previous); target.equipment[slot] = null; if (slot === 'armour') target.armour = 0;
+  next.updatedAt = Date.now(); return next;
 }
 
 export function healAtDoc(game, characterId) {
