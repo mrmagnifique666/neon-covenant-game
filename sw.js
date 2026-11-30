@@ -1,4 +1,4 @@
-const CACHE = 'neon-covenant-v8';
+const CACHE = 'neon-covenant-v9';
 const PORTRAITS = ['street-samurai','shaman','hacker','bladebound','choir-acolyte','ghostwire','sumprunner','ledger-enforcer','cartographer','tidewarden','duelist'].map((name) => `./assets/portraits/${name}.png`);
 const COMBAT_UNITS = ['player-street-samurai','player-shaman','player-hacker','player-orc','enemy-guard','enemy-hound','enemy-raider','enemy-captain'].map((name) => `./assets/combat-units/${name}.png`);
 const MAP_THEMES = ['alley','clinic','datavault','depot','rooftop','rift'];

@@ -127,7 +127,7 @@ function renderTitleV8() {
     .sort((a, b) => Number(b.game.updatedAt || 0) - Number(a.game.updatedAt || 0));
   const latest = saves[0];
   const lead = latest?.game.characters?.[latest.game.protagonistId];
-  const continueMeta = latest ? `<div class="title-save-card"><span>LAST COVENANT</span><strong>${escapeHtml(lead?.name || 'Unknown Runner')}</strong><small>Act ${latest.game.campaign?.act || 1} · Day ${latest.game.city?.day || 1} · REP ${latest.game.streetRep || 0}</small></div>` : '';
+  const continueMeta = latest ? `<div class="title-save-card clickable-campaign" data-action="continue-latest" data-slot="${latest.slot}" role="button" tabindex="0" aria-label="Continue ${escapeHtml(lead?.name || 'campaign')}, Act ${latest.game.campaign?.act || 1}"><span>LAST COVENANT</span><strong>${escapeHtml(lead?.name || 'Unknown Runner')}</strong><small>Act ${latest.game.campaign?.act || 1} · Day ${latest.game.city?.day || 1} · REP ${latest.game.streetRep || 0}</small></div>` : '';
   const campaignButtons = latest
     ? `<button class="btn primary hero-button" data-action="continue-latest" data-slot="${latest.slot}">Continue ${escapeHtml(lead?.name || 'campaign')}</button><button class="btn hero-button" data-action="new-game">New campaign</button><button class="btn hero-button" data-action="load-game">Load game · ${saves.length}</button>`
     : `<button class="btn primary hero-button" data-action="new-game">Begin campaign</button><button class="btn hero-button" data-action="load-game" disabled>Load game · no saves</button>`;
@@ -142,7 +142,7 @@ function renderSavesV8() {
   const cards = saves.map(({ game, slot }) => {
     if (game.unreadable) return `<article class="card save-slot bad"><h3>Damaged save · Slot ${slot}</h3><p>This local save cannot be read.</p><button class="btn" data-action="delete-save" data-slot="${slot}">Delete damaged save</button></article>`;
     const protagonist = game.characters[game.protagonistId];
-    return `<article class="card save-slot portrait-save"><img src="${portraitUrl(protagonist)}" alt="${escapeHtml(protagonist.name)}"><div><div class="eyebrow">Slot ${slot}</div><h3>${escapeHtml(protagonist.name)}</h3><p>${pretty(protagonist.lineage)} · ${ARCHETYPES[protagonist.archetype]?.name || protagonist.archetype}</p><div class="meta"><span class="chip">ACT ${game.campaign?.act || 1}</span><span class="chip">DAY ${game.city?.day || 1}</span><span class="chip">REP ${game.streetRep}</span></div><button class="btn primary" data-action="load-save" data-slot="${slot}">Load campaign</button><button class="btn" data-action="delete-save" data-slot="${slot}">Delete</button></div></article>`;
+    return `<article class="card save-slot portrait-save clickable-campaign" data-action="load-save" data-slot="${slot}" role="button" tabindex="0" aria-label="Load ${escapeHtml(protagonist.name)}, Act ${game.campaign?.act || 1}"><img src="${portraitUrl(protagonist)}" alt="${escapeHtml(protagonist.name)}"><div><div class="eyebrow">Slot ${slot} · Click anywhere to load</div><h3>${escapeHtml(protagonist.name)}</h3><p>${pretty(protagonist.lineage)} · ${ARCHETYPES[protagonist.archetype]?.name || protagonist.archetype}</p><div class="meta"><span class="chip">ACT ${game.campaign?.act || 1}</span><span class="chip">DAY ${game.city?.day || 1}</span><span class="chip">REP ${game.streetRep}</span></div><button class="btn primary" data-action="load-save" data-slot="${slot}">Load campaign</button><button class="btn" data-action="delete-save" data-slot="${slot}">Delete</button></div></article>`;
   }).join('');
   const emptyArchive = saves.length ? '' : '<article class="card archive-empty"><h2>No saved campaigns</h2><p>Begin a campaign, choose an archetype and the game will save automatically.</p></article>';
   app.innerHTML = shell(`<button class="btn" data-action="title">← Main menu</button><div class="eyebrow">Local archive</div><h1 class="screen-title">Load game</h1><p class="subtitle archive-summary">${validCount} saved campaign${validCount === 1 ? '' : 's'} · ${freeCount} slots available · Stored only in this browser</p><div class="archive-actions">${freeCount ? '<button class="btn primary" data-action="new-game">Create new character</button>' : '<span class="chip danger">All 12 slots are occupied</span>'}</div><div class="save-grid compact">${cards}${emptyArchive}</div>`);
@@ -189,7 +189,7 @@ function campaignOverview() {
   const active = state.game.missions.active.find((mission) => mission.storyId === current?.id);
   const progress = state.game.campaign.completed.length;
   if (!current) return `<section class="campaign-banner complete"><div><div class="eyebrow">Campaign complete</div><h2>Sable Reach remembers your Covenant.</h2></div><span class="campaign-progress">12 / 12</span></section>`;
-  return `<section class="campaign-banner"><div><div class="eyebrow">Act ${current.act} // Chapter ${current ? CAMPAIGN_MISSIONS.findIndex((entry) => entry.id === current.id) + 1 : 12} of 12 // ${pretty(current.kind)}</div><h2>${escapeHtml(current.title)}</h2><p>${escapeHtml(current.objective)}</p></div><div class="campaign-banner-actions"><span class="campaign-progress">${progress} / 12</span>${active ? `<button class="btn primary" data-action="open-mission" data-mission="${active.id}">Continue planning</button>` : '<button class="btn primary" data-action="begin-story">Plan story operation</button>'}</div></section>`;
+  return `<section class="campaign-banner campaign-action clickable-campaign" data-action="${active ? 'open-mission' : 'begin-story'}" data-mission="${active?.id || ''}" role="button" tabindex="0" aria-label="${active ? 'Continue' : 'Plan'} Act ${current.act}, ${escapeHtml(current.title)}"><div><div class="eyebrow">Act ${current.act} // Chapter ${current ? CAMPAIGN_MISSIONS.findIndex((entry) => entry.id === current.id) + 1 : 12} of 12 // ${pretty(current.kind)} // Click anywhere to ${active ? 'continue' : 'start'}</div><h2>${escapeHtml(current.title)}</h2><p>${escapeHtml(current.objective)}</p></div><div class="campaign-banner-actions"><span class="campaign-progress">${progress} / 12</span>${active ? `<button class="btn primary" data-action="open-mission" data-mission="${active.id}">Continue planning</button>` : '<button class="btn primary" data-action="begin-story">Plan story operation</button>'}</div></section>`;
 }
 
 function districtRibbon() {
@@ -368,6 +368,13 @@ function render() {
 }
 
 function keepDraftName() { const field = document.querySelector('#runner-name'); if (field) state.draft.name = field.value; }
+
+app.addEventListener('keydown', (event) => {
+  if (!['Enter', ' '].includes(event.key)) return;
+  const control = event.target.closest('[role="button"][data-action]');
+  if (!control || control.matches('button')) return;
+  event.preventDefault(); control.click();
+});
 
 app.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action]'); if (!button || button.disabled) return;
