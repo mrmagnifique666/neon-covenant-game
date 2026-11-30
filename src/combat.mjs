@@ -33,6 +33,21 @@ export function getShotContext(combat, attacker, target) {
   return { blocked: false, coverPenalty, blocker: null };
 }
 
+export function getTacticalContext(combat, attacker, target) {
+  const shot = getShotContext(combat, attacker, target);
+  const positions = combat.map.tacticalPositions || [];
+  const attackerPosition = positions.find((entry) => entry.x === attacker.x && entry.y === attacker.y);
+  const targetPosition = positions.find((entry) => entry.x === target.x && entry.y === target.y);
+  return {
+    ...shot,
+    coverPenalty: Math.max(shot.coverPenalty, Number(targetPosition?.coverBonus || 0)),
+    accuracyBonus: Number(attackerPosition?.accuracyBonus || 0),
+    damageBonus: Number(attackerPosition?.damageBonus || 0),
+    attackerPosition: attackerPosition || null,
+    targetPosition: targetPosition || null,
+  };
+}
+
 function reachableTiles(combat, unit, maxSteps = 2) {
   const blocked = new Set((combat.map.terrain || []).filter((entry) => entry.blocksMove).map(keyOf));
   const occupied = new Set(combat.units.filter((entry) => entry.hp > 0 && entry.id !== unit.id).map(keyOf));
@@ -54,7 +69,7 @@ export function getCombatRanges(combat, unitId) {
   if (!unit || unit.team !== 'player' || combat.phase !== 'player') return { moveTiles: [], attackTiles: [], attackUnitIds: [] };
   const moveTiles = unit.ap >= BALANCE.moveAp ? reachableTiles(combat, unit, 2) : [];
   const weapon = WEAPONS[unit.equipment?.weapon] || { range: 1, ap: 1 };
-  const targets = combat.units.filter((entry) => entry.team === 'enemy' && entry.hp > 0 && distance(unit, entry) <= weapon.range && unit.ap >= weapon.ap && !getShotContext(combat, unit, entry).blocked);
+  const targets = combat.units.filter((entry) => entry.team === 'enemy' && entry.hp > 0 && distance(unit, entry) <= weapon.range && unit.ap >= weapon.ap && !getTacticalContext(combat, unit, entry).blocked);
   return { attackUnitIds: targets.map((entry) => entry.id), attackTiles: targets.map(({ x, y }) => ({ x, y })), moveTiles };
 }
 
@@ -73,12 +88,12 @@ export function getNextPlayableUnitId(combat, currentUnitId) {
 export function resolveAttack(attacker, target, weapon, ammoId = 'standard', roll = Math.random(), context = {}) {
   const ammo = AMMO_TYPES[ammoId] || AMMO_TYPES.standard;
   const primary = weapon.category === 'Blade' || weapon.category === 'Blunt' ? attacker.stats.strength : (weapon.damageType === 'wyr' ? attacker.stats.will : Math.max(attacker.stats.agility || 1, attacker.stats.tech || 1));
-  const hitChance = clamp(.15, .95, .62 + (weapon.accuracy || 0) * .02 + (primary - (target.evasion || 8)) * .025 - Number(context.coverPenalty || 0));
+  const hitChance = clamp(.15, .95, .62 + (weapon.accuracy || 0) * .02 + (primary - (target.evasion || 8)) * .025 + Number(context.accuracyBonus || 0) - Number(context.coverPenalty || 0));
   if (roll > hitChance) return { hit: false, critical: false, damage: 0, hp: target.hp, status: [...(target.status || [])], hitChance };
   const critical = roll < Math.min(.42, .05 + (attacker.stats.agility || 0) * .008 + (weapon.crit || 0));
   const base = Math.round((weapon.power + primary * .8) * (critical ? 1.6 : 1)) + ammo.damageMod;
   const armour = Math.max(0, (target.armour || 0) - ammo.armourIgnore - (weapon.damageType === 'wyr' ? Math.floor((target.armour || 0) / 2) : 0));
-  const damage = Math.max(1, base - armour);
+  const damage = Math.max(1, base - armour + Number(context.damageBonus || 0));
   const status = [...(target.status || [])];
   if (ammo.status && !target.stunImmune) status.push({ ...ammo.status });
   return { hit: true, critical, damage, hp: Math.max(0, target.hp - damage), status, hitChance };
@@ -112,6 +127,7 @@ export function moveUnit(combat, unitId, destination) {
   if (next.units.some((entry) => entry.hp > 0 && entry.x === destination.x && entry.y === destination.y)) throw new Error('Tile occupied');
   if (!reachableTiles(next, unit, 2).some((entry) => entry.x === destination.x && entry.y === destination.y)) throw new Error('Destination blocked by terrain');
   unit.x = destination.x; unit.y = destination.y; unit.ap -= 1;
+  next.lastAction = { type: 'move', actorId: unit.id, destination: { ...destination } };
   next.log.push(`${unit.name} moved.`);
   return next;
 }
@@ -124,13 +140,15 @@ export function attackInCombat(combat, attackerId, targetId, ammoId = 'standard'
   const weapon = WEAPONS[attacker.equipment?.weapon] || WEAPONS.tinwhistle;
   if (attacker.ap < weapon.ap) throw new Error('Not enough AP');
   if (distance(attacker, target) > weapon.range) throw new Error('Target out of range');
-  const shot = getShotContext(next, attacker, target);
+  const shot = getTacticalContext(next, attacker, target);
   if (shot.blocked) throw new Error('Line of sight blocked');
   const result = resolveAttack(attacker, target, weapon, ammoId, roll, shot);
   attacker.ap -= weapon.ap;
   target.hp = result.hp; target.status = result.status;
   const coverNote = shot.coverPenalty ? ' through partial cover' : '';
-  next.log.push(result.hit ? `${attacker.name} hit ${target.name}${coverNote} for ${result.damage}${result.critical ? ' CRITICAL' : ''}.` : `${attacker.name} missed ${target.name}${coverNote}.`);
+  const positionNote = shot.attackerPosition ? ` from ${shot.attackerPosition.label.toLowerCase()}` : '';
+  next.lastAction = { type: 'attack', actorId: attacker.id, targetId: target.id, hit: result.hit, damage: result.damage, critical: result.critical };
+  next.log.push(result.hit ? `${attacker.name} hit ${target.name}${coverNote}${positionNote} for ${result.damage}${result.critical ? ' CRITICAL' : ''}.` : `${attacker.name} missed ${target.name}${coverNote}${positionNote}.`);
   if (target.hp === 0) next.log.push(`${target.name} is down.`);
   checkResult(next);
   return next;
@@ -163,15 +181,15 @@ export function endPlayerTurn(combat) {
     const target = targets[0];
     if (!target) break;
     const weapon = WEAPONS[enemy.equipment?.weapon] || WEAPONS.tinwhistle;
-    let shot = getShotContext(next, enemy, target);
+    let shot = getTacticalContext(next, enemy, target);
     if (distance(enemy, target) > weapon.range || shot.blocked) {
       const candidates = reachableTiles(next, enemy, 1).sort((a, b) => {
-        const aShot = getShotContext(next, a, target); const bShot = getShotContext(next, b, target);
+        const aShot = getTacticalContext(next, a, target); const bShot = getTacticalContext(next, b, target);
         return Number(aShot.blocked) - Number(bShot.blocked) || distance(a, target) - distance(b, target);
       });
       const candidate = candidates[0];
       if (candidate) { enemy.x = candidate.x; enemy.y = candidate.y; }
-      shot = getShotContext(next, enemy, target);
+      shot = getTacticalContext(next, enemy, target);
     }
     if (distance(enemy, target) <= weapon.range && !shot.blocked) {
       const result = resolveAttack(enemy, target, weapon, 'standard', .25, shot);
@@ -187,4 +205,33 @@ export function endPlayerTurn(combat) {
     next.log.push(`Round ${next.round}. Player turn.`);
   }
   return next;
+}
+
+export function takeAutoCombatStep(combat) {
+  if (!combat || combat.result || combat.phase === 'complete') return { combat: clone(combat), action: { type: 'complete' } };
+  if (combat.phase !== 'player') return { combat: clone(combat), action: { type: 'wait' } };
+  const players = combat.units.filter((unit) => unit.team === 'player' && unit.hp > 0 && unit.ap >= BALANCE.moveAp);
+  const enemies = combat.units.filter((unit) => unit.team === 'enemy' && unit.hp > 0);
+  for (const player of players) {
+    const ranges = getCombatRanges(combat, player.id);
+    if (!ranges.attackUnitIds.length) continue;
+    const target = [...enemies].filter((enemy) => ranges.attackUnitIds.includes(enemy.id)).sort((a, b) => a.hp - b.hp || distance(player, a) - distance(player, b))[0];
+    const next = attackInCombat(combat, player.id, target.id, player.equipment?.ammo || 'standard', .28);
+    return { combat: next, action: { ...next.lastAction } };
+  }
+  for (const player of players) {
+    const ranges = getCombatRanges(combat, player.id);
+    if (!ranges.moveTiles.length) continue;
+    const tactical = combat.map.tacticalPositions || [];
+    const destination = [...ranges.moveTiles].sort((a, b) => {
+      const nearest = (tile) => Math.min(...enemies.map((enemy) => distance(tile, enemy)));
+      const bonus = (tile) => tactical.find((position) => position.x === tile.x && position.y === tile.y)?.accuracyBonus || 0;
+      return nearest(a) - nearest(b) || bonus(b) - bonus(a);
+    })[0];
+    const next = moveUnit(combat, player.id, destination);
+    return { combat: next, action: { ...next.lastAction } };
+  }
+  const next = endPlayerTurn(combat);
+  next.lastAction = { type: 'round', round: next.round };
+  return { combat: next, action: { ...next.lastAction } };
 }

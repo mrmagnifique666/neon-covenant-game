@@ -133,28 +133,123 @@ export function repeatMission(game, siteId) {
   return next;
 }
 
+const MISSION_MAP_THEMES = Object.freeze({
+  alley: {
+    name: 'Neon Service Alley',
+    environment: 'Rain-slick service lanes, vending shrines and corporate utility walls.',
+    templates: ['shakedown', 'courier', 'ledger'],
+    terrain: [
+      [2, 1, 'desk'], [2, 4, 'desk'], [4, 0, 'crate'], [4, 5, 'crate'], [5, 2, 'wall'], [6, 4, 'desk'],
+    ],
+    positions: [[3, 2, 'high-ground'], [6, 0, 'high-ground'], [3, 5, 'fortified']],
+    enemyTypes: ['guard', 'raider', 'hound'],
+  },
+  clinic: {
+    name: 'Morrow Clinic Annex',
+    environment: 'A surgical annex of glass partitions, med stations and sterile neon.',
+    templates: ['extraction', 'rescue'],
+    terrain: [
+      [2, 0, 'wall'], [2, 5, 'wall'], [3, 2, 'desk'], [3, 4, 'desk'], [5, 1, 'wall'], [6, 3, 'crate'],
+    ],
+    positions: [[3, 0, 'high-ground'], [5, 5, 'high-ground'], [4, 3, 'fortified']],
+    enemyTypes: ['guard', 'guard', 'raider'],
+  },
+  datavault: {
+    name: 'Obsidian Data Vault',
+    environment: 'Black server monoliths, coolant fog and hostile intrusion relays.',
+    templates: ['data-heist', 'sabotage'],
+    terrain: [
+      [2, 2, 'wall'], [2, 3, 'wall'], [4, 0, 'desk'], [4, 5, 'desk'], [5, 2, 'crate'], [6, 4, 'wall'],
+    ],
+    positions: [[3, 1, 'high-ground'], [5, 4, 'high-ground'], [4, 3, 'relay']],
+    enemyTypes: ['hound', 'guard', 'raider'],
+  },
+  depot: {
+    name: 'Floodline Cargo Depot',
+    environment: 'Stacked contraband, mag-rail loaders and narrow industrial fire lanes.',
+    templates: ['cache-raid'],
+    terrain: [
+      [2, 1, 'crate'], [2, 4, 'crate'], [3, 3, 'crate'], [4, 0, 'wall'], [5, 5, 'wall'], [6, 2, 'crate'],
+    ],
+    positions: [[3, 0, 'high-ground'], [5, 3, 'high-ground'], [4, 4, 'fortified']],
+    enemyTypes: ['raider', 'hound', 'raider'],
+  },
+  rooftop: {
+    name: 'Morrow Stack Rooftop',
+    environment: 'A wind-cut rooftop of holo-billboards, antenna gantries and fatal edges.',
+    templates: ['bounty'],
+    terrain: [
+      [2, 0, 'wall'], [2, 5, 'wall'], [4, 2, 'crate'], [4, 3, 'crate'], [6, 0, 'desk'], [6, 5, 'desk'],
+    ],
+    positions: [[3, 1, 'high-ground'], [5, 4, 'high-ground'], [5, 1, 'fortified']],
+    enemyTypes: ['raider', 'guard', 'hound'],
+  },
+  rift: {
+    name: 'Veil Rift Containment',
+    environment: 'Fractured concrete circles a violet breach where circuitry grows like roots.',
+    templates: ['breach'],
+    terrain: [
+      [2, 2, 'crate'], [2, 3, 'crate'], [4, 0, 'wall'], [4, 5, 'wall'], [6, 2, 'desk'], [6, 3, 'desk'],
+    ],
+    positions: [[3, 0, 'high-ground'], [5, 5, 'high-ground'], [4, 3, 'relay']],
+    enemyTypes: ['hound', 'raider', 'hound'],
+  },
+});
+
+const TERRAIN_RULES = Object.freeze({
+  desk: { label: 'Tactical console', cover: .22, blocksMove: true, blocksFire: false },
+  crate: { label: 'Cargo stack', cover: .3, blocksMove: true, blocksFire: false },
+  wall: { label: 'Structural barrier', cover: 1, blocksMove: true, blocksFire: true },
+});
+
+const POSITION_RULES = Object.freeze({
+  'high-ground': { label: 'High ground', accuracyBonus: .14, damageBonus: 2, coverBonus: 0 },
+  fortified: { label: 'Fortified hardpoint', accuracyBonus: .04, damageBonus: 0, coverBonus: .12 },
+  relay: { label: 'Signal relay', accuracyBonus: .08, damageBonus: 1, coverBonus: .06 },
+});
+
+function getMapTheme(templateId) {
+  return Object.entries(MISSION_MAP_THEMES).find(([, config]) => config.templates.includes(templateId)) || ['alley', MISSION_MAP_THEMES.alley];
+}
+
 export function generateMissionMap(mission, squadSize = 1) {
   const random = rng(mission.mapSeed); const width = 9; const height = 6;
+  const [theme, config] = getMapTheme(mission.templateId);
   const playerSpawns = Array.from({ length: Math.max(1, squadSize) }, (_, i) => ({ x: i % 2, y: Math.min(height - 1, 1 + Math.floor(i / 2) * 2) }));
-  const occupied = new Set(playerSpawns.map((p) => `${p.x},${p.y}`)); const terrain = [];
-  const placeTerrain = (type, count, properties) => {
-    let placed = 0; let attempts = 0;
-    while (placed < count && attempts++ < 120) {
-      const pos = { x: 2 + Math.floor(random() * 5), y: Math.floor(random() * height) }; const key = `${pos.x},${pos.y}`;
-      if (occupied.has(key)) continue;
-      occupied.add(key); terrain.push({ ...pos, type, ...properties }); placed += 1;
-    }
-  };
-  placeTerrain('desk', 4, { label: 'Neon desk', cover: .22, blocksMove: true, blocksFire: false });
-  placeTerrain('crate', 2, { label: 'Cargo stack', cover: .3, blocksMove: true, blocksFire: false });
-  placeTerrain('wall', 2, { label: 'Corporate partition', cover: 1, blocksMove: true, blocksFire: true });
+  const terrain = config.terrain.map(([x, y, type]) => ({ x, y, type, ...TERRAIN_RULES[type], label: `${config.name} ${TERRAIN_RULES[type].label.toLowerCase()}` }));
+  const tacticalPositions = config.positions.map(([x, y, type]) => ({ x, y, type, ...POSITION_RULES[type] }));
+  const occupied = new Set([...playerSpawns, ...terrain].map((position) => `${position.x},${position.y}`));
   const enemies = []; const count = 2 + mission.threat * 2;
   for (let i = 0; i < count; i++) {
-    let pos; do { pos = { x: width - 1 - (i % 2), y: Math.floor(random() * height) }; } while (occupied.has(`${pos.x},${pos.y}`)); occupied.add(`${pos.x},${pos.y}`);
-    const hp = 18 + 14 * mission.threat; enemies.push({ id: `enemy-${mission.mapSeed}-${i}`, name: i === count - 1 ? 'Contract Captain' : ['Razor Guard', 'Signal Hound', 'Veil Raider'][i % 3], enemyType: i === count - 1 ? 'captain' : ['guard', 'hound', 'raider'][i % 3], x: pos.x, y: pos.y, hp, maxHp: hp, armour: 1 + 2 * mission.threat, evasion: 8 + 2 * mission.threat, stats: { strength: 3 + mission.threat, agility: 3 + mission.threat, vitality: 3 + mission.threat, intellect: 2, tech: 2 + mission.threat, will: 3, presence: 2 }, equipment: { weapon: mission.threat >= 3 ? 'longspine-rifle' : 'tinwhistle', armour: null, ammo: 'standard' }, abilities: [], level: mission.threat, stunImmune: i === count - 1 && mission.threat >= 3 });
+    let pos; let attempts = 0;
+    do {
+      pos = { x: width - 1 - (i % 2), y: Math.floor(random() * height) };
+      if (attempts++ > 30) pos = { x: Math.max(6, width - 1 - (i % 3)), y: i % height };
+    } while (occupied.has(`${pos.x},${pos.y}`));
+    occupied.add(`${pos.x},${pos.y}`);
+    const hp = 18 + 14 * mission.threat;
+    const enemyType = i === count - 1 ? 'captain' : config.enemyTypes[i % config.enemyTypes.length];
+    const enemyNames = { guard: 'Razor Guard', hound: 'Signal Hound', raider: 'Veil Raider', captain: 'Contract Captain' };
+    enemies.push({ id: `enemy-${mission.mapSeed}-${i}`, name: enemyNames[enemyType], enemyType, x: pos.x, y: pos.y, hp, maxHp: hp, armour: 1 + 2 * mission.threat, evasion: 8 + 2 * mission.threat, stats: { strength: 3 + mission.threat, agility: 3 + mission.threat, vitality: 3 + mission.threat, intellect: 2, tech: 2 + mission.threat, will: 3, presence: 2 }, equipment: { weapon: mission.threat >= 3 ? 'longspine-rifle' : 'tinwhistle', armour: null, ammo: 'standard' }, abilities: [], level: mission.threat, stunImmune: i === count - 1 && mission.threat >= 3 });
   }
   const cover = terrain.filter((entry) => entry.cover > 0).map(({ x, y, type }) => ({ x, y, type }));
-  return { seed: mission.mapSeed, width, height, terrain, cover, hazards: [{ x: 4, y: Math.floor(random() * height), type: 'spark' }], playerSpawns, enemies };
+  const hazardCount = theme === 'rift' ? 3 : 1;
+  const hazards = Array.from({ length: hazardCount }, (_, index) => ({ x: 3 + index, y: Math.floor(random() * height), type: theme === 'rift' ? 'veil' : 'spark' }));
+  return {
+    seed: mission.mapSeed, width, height, levels: 1, theme, name: config.name, environment: config.environment,
+    image: `assets/mission-maps/${theme}.webp`, briefingImage: `assets/mission-briefings/${theme}.webp`,
+    terrain, tacticalPositions, cover, hazards, playerSpawns, enemies,
+  };
+}
+
+export function getMissionIntel(mission, squadSize = 1) {
+  const map = generateMissionMap(mission, squadSize);
+  return {
+    theme: map.theme, name: map.name, environment: map.environment, image: map.briefingImage,
+    enemyCount: map.enemies.length,
+    enemies: map.enemies.map(({ id, name, enemyType, level, equipment }) => ({ id, name, enemyType, level, weapon: equipment.weapon })),
+    tacticalPositions: map.tacticalPositions.map((position) => ({ ...position })),
+  };
 }
 
 export function purchaseItem(game, itemId, priceOverride = null) {
