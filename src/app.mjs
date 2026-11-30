@@ -8,7 +8,7 @@ import {
   getMissionIntel, repeatMission, resolveMissionOutcome, setActiveSquad, unequipItem,
 } from './engine.mjs';
 import { attackInCombat, createCombat, endPlayerTurn, getCombatRanges, getNextPlayableUnitId, moveUnit, takeAutoCombatStep, useCombatItem } from './combat.mjs';
-import { decodeSave, deleteSlot, saveSlot } from './save.mjs';
+import { decodeSave, deleteSlot, findFirstEmptySlot, saveSlot } from './save.mjs';
 
 const app = document.querySelector('#app');
 const state = {
@@ -120,6 +120,34 @@ function shell(content) {
   return `<div class="screen"><header class="topbar"><button class="brand brand-button" data-action="city">NEON COVENANT</button>${hud()}</header><main class="content">${content}</main></div>${state.toast}`;
 }
 
+function renderTitleV8() {
+  const saves = getSlots()
+    .map((game, index) => ({ game, slot: index + 1 }))
+    .filter(({ game }) => game && !game.unreadable)
+    .sort((a, b) => Number(b.game.updatedAt || 0) - Number(a.game.updatedAt || 0));
+  const latest = saves[0];
+  const lead = latest?.game.characters?.[latest.game.protagonistId];
+  const continueMeta = latest ? `<div class="title-save-card"><span>LAST COVENANT</span><strong>${escapeHtml(lead?.name || 'Unknown Runner')}</strong><small>Act ${latest.game.campaign?.act || 1} · Day ${latest.game.city?.day || 1} · REP ${latest.game.streetRep || 0}</small></div>` : '';
+  const campaignButtons = latest
+    ? `<button class="btn primary hero-button" data-action="continue-latest" data-slot="${latest.slot}">Continue ${escapeHtml(lead?.name || 'campaign')}</button><button class="btn hero-button" data-action="new-game">New campaign</button><button class="btn hero-button" data-action="load-game">Load game · ${saves.length}</button>`
+    : `<button class="btn primary hero-button" data-action="new-game">Begin campaign</button><button class="btn hero-button" data-action="load-game" disabled>Load game · no saves</button>`;
+  app.innerHTML = `<section class="hero hero-v7"><div class="hero-city-motion"></div><div class="hero-rain"></div><div class="hero-vignette"></div><div class="hero-content hero-v7-content"><div class="eyebrow">Sable Reach // 2097 // A city that remembers</div><h1 class="title v7-title">Neon<span>Covenant</span></h1><p class="tagline v7-tagline">Your crew. Your debts. Your city.</p><p class="title-promise">Lead a deniable crew through twelve authored operations, living district contracts and a conspiracy that changes according to what you save—and what you sacrifice.</p>${continueMeta}<div class="menu title-menu">${campaignButtons}<button class="btn title-sound" data-action="title-music">♪ Covenant Overture</button></div><div class="title-pillars"><span>AUTHORED CAMPAIGN</span><span>LIVING CONTRACTS</span><span>CONSPIRACY EVIDENCE</span></div><p class="footer-note">Original single-player tactical cyberpunk-fantasy RPG · Up to 12 local campaigns · Offline</p></div></section>${state.toast}`;
+}
+
+function renderSavesV8() {
+  const slots = getSlots();
+  const saves = slots.map((game, index) => ({ game, slot: index + 1 })).filter(({ game }) => game);
+  const validCount = saves.filter(({ game }) => !game.unreadable).length;
+  const freeCount = slots.filter((game) => !game).length;
+  const cards = saves.map(({ game, slot }) => {
+    if (game.unreadable) return `<article class="card save-slot bad"><h3>Damaged save · Slot ${slot}</h3><p>This local save cannot be read.</p><button class="btn" data-action="delete-save" data-slot="${slot}">Delete damaged save</button></article>`;
+    const protagonist = game.characters[game.protagonistId];
+    return `<article class="card save-slot portrait-save"><img src="${portraitUrl(protagonist)}" alt="${escapeHtml(protagonist.name)}"><div><div class="eyebrow">Slot ${slot}</div><h3>${escapeHtml(protagonist.name)}</h3><p>${pretty(protagonist.lineage)} · ${ARCHETYPES[protagonist.archetype]?.name || protagonist.archetype}</p><div class="meta"><span class="chip">ACT ${game.campaign?.act || 1}</span><span class="chip">DAY ${game.city?.day || 1}</span><span class="chip">REP ${game.streetRep}</span></div><button class="btn primary" data-action="load-save" data-slot="${slot}">Load campaign</button><button class="btn" data-action="delete-save" data-slot="${slot}">Delete</button></div></article>`;
+  }).join('');
+  const emptyArchive = saves.length ? '' : '<article class="card archive-empty"><h2>No saved campaigns</h2><p>Begin a campaign, choose an archetype and the game will save automatically.</p></article>';
+  app.innerHTML = shell(`<button class="btn" data-action="title">← Main menu</button><div class="eyebrow">Local archive</div><h1 class="screen-title">Load game</h1><p class="subtitle archive-summary">${validCount} saved campaign${validCount === 1 ? '' : 's'} · ${freeCount} slots available · Stored only in this browser</p><div class="archive-actions">${freeCount ? '<button class="btn primary" data-action="new-game">Create new character</button>' : '<span class="chip danger">All 12 slots are occupied</span>'}</div><div class="save-grid compact">${cards}${emptyArchive}</div>`);
+}
+
 function renderTitle() {
   const saves = getSlots().filter((entry) => entry && !entry.unreadable).sort((a, b) => Number(b.updatedAt || 0) - Number(a.updatedAt || 0));
   const latest = saves[0]; const lead = latest?.characters?.[latest.protagonistId];
@@ -147,7 +175,7 @@ function previewStats() {
 
 function renderCreator() {
   const stats = previewStats(); const archetype = ARCHETYPES[state.draft.archetype]; const lineage = LINEAGES[state.draft.lineage];
-  app.innerHTML = shell(`<button class="btn" data-action="saves-new">← Save slots</button><div class="eyebrow">Runner genesis</div><h1 class="screen-title">Create your character</h1><div class="creator-layout v2"><section><div class="creator-section"><label for="runner-name" class="eyebrow">Callsign</label><input id="runner-name" class="field" maxlength="24" value="${escapeHtml(state.draft.name)}"></div><div class="creator-section"><div class="eyebrow">Gender / pronouns</div><div class="choice-grid">${Object.entries(PRONOUNS).map(([id, p]) => `<button class="choice ${state.draft.gender === id ? 'selected' : ''}" data-action="choose" data-field="gender" data-value="${id}"><strong>${p.label}</strong><span>${p.subject}/${p.object}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Lineage</div><div class="choice-grid">${Object.values(LINEAGES).map((x) => `<button class="choice ${state.draft.lineage === x.id ? 'selected' : ''}" data-action="choose" data-field="lineage" data-value="${x.id}"><strong>${x.name}</strong><span>${x.description}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Archetype</div><div class="archetype-grid">${Object.values(ARCHETYPES).map((x) => `<button class="archetype-card ${state.draft.archetype === x.id ? 'selected' : ''}" data-action="choose" data-field="archetype" data-value="${x.id}"><img src="assets/portraits/${x.id}.png" alt="${x.name}"><span><strong>${x.name}</strong><small>${x.role}</small></span></button>`).join('')}</div></div><button class="btn primary" data-action="start-game">Enter Sable Reach</button></section><aside class="character-sheet creator-sheet"><img class="sheet-portrait" src="assets/portraits/${archetype.id}.png" alt="${archetype.name}"><div class="sheet-body"><div class="eyebrow">Live profile</div><h2>${escapeHtml(state.draft.name || 'Unknown Runner')}</h2><p>${lineage.name} · ${archetype.name}</p><p class="subtitle">${lineage.perk} · ${archetype.role}</p><div class="stats-grid">${Object.entries(stats).map(([k, v]) => `<div class="statbox"><span>${pretty(k)}</span><strong>${v}</strong></div>`).join('')}</div><h3>Starting kit</h3><div class="meta">${archetype.startingGear.map((id) => `<span class="chip">${item(id)?.name || pretty(id)}</span>`).join('')}</div></div></aside></div>`);
+  app.innerHTML = shell(`<button class="btn" data-action="title">← Main menu</button><div class="eyebrow">Runner genesis // Autosave slot ${state.activeSlot}</div><h1 class="screen-title">Create your character</h1><p class="subtitle">Choose how you play. Every archetype has unique starting gear, statistics and combat abilities.</p><div class="creator-layout v2"><section><div class="creator-section"><label for="runner-name" class="eyebrow">Callsign</label><input id="runner-name" class="field" maxlength="24" value="${escapeHtml(state.draft.name)}"></div><div class="creator-section"><div class="eyebrow">Gender / pronouns</div><div class="choice-grid">${Object.entries(PRONOUNS).map(([id, p]) => `<button class="choice ${state.draft.gender === id ? 'selected' : ''}" data-action="choose" data-field="gender" data-value="${id}"><strong>${p.label}</strong><span>${p.subject}/${p.object}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Lineage</div><div class="choice-grid">${Object.values(LINEAGES).map((x) => `<button class="choice ${state.draft.lineage === x.id ? 'selected' : ''}" data-action="choose" data-field="lineage" data-value="${x.id}"><strong>${x.name}</strong><span>${x.description}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Archetype</div><div class="archetype-grid">${Object.values(ARCHETYPES).map((x) => `<button class="archetype-card ${state.draft.archetype === x.id ? 'selected' : ''}" data-action="choose" data-field="archetype" data-value="${x.id}"><img src="assets/portraits/${x.id}.png" alt="${x.name}"><span><strong>${x.name}</strong><small>${x.role}</small></span></button>`).join('')}</div></div><button class="btn primary" data-action="start-game">Enter Sable Reach</button></section><aside class="character-sheet creator-sheet"><img class="sheet-portrait" src="assets/portraits/${archetype.id}.png" alt="${archetype.name}"><div class="sheet-body"><div class="eyebrow">Live profile</div><h2>${escapeHtml(state.draft.name || 'Unknown Runner')}</h2><p>${lineage.name} · ${archetype.name}</p><p class="subtitle">${lineage.perk} · ${archetype.role}</p><div class="stats-grid">${Object.entries(stats).map(([k, v]) => `<div class="statbox"><span>${pretty(k)}</span><strong>${v}</strong></div>`).join('')}</div><h3>Starting kit</h3><div class="meta">${archetype.startingGear.map((id) => `<span class="chip">${item(id)?.name || pretty(id)}</span>`).join('')}</div></div></aside></div>`);
 }
 
 function uniqueSites() {
@@ -330,9 +358,9 @@ function renderCombatResult(combat) {
 }
 
 function render() {
-  if (state.screen === 'title') renderTitle();
-  else if (state.screen === 'saves-load') renderSaves('load');
-  else if (state.screen === 'saves-new') renderSaves('new');
+  if (state.screen === 'title') renderTitleV8();
+  else if (state.screen === 'saves-load') renderSavesV8();
+  else if (state.screen === 'saves-new') renderSavesV8();
   else if (state.screen === 'creator') renderCreator();
   else if (state.screen === 'city') renderCity();
   else if (state.screen === 'briefing') renderMissionBriefing();
@@ -345,11 +373,21 @@ app.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action]'); if (!button || button.disabled) return;
   const action = button.dataset.action;
   try {
-    if (action === 'new-game') { stopTitleMusic(); state.screen = 'saves-new'; render(); }
-    else if (action === 'continue') { stopTitleMusic(); state.screen = 'saves-load'; render(); }
+    if (action === 'new-game') {
+      const slot = findFirstEmptySlot();
+      stopTitleMusic();
+      if (!slot) { state.screen = 'saves-load'; render(); notify('All 12 save slots are occupied. Delete one campaign before starting another.', true); }
+      else {
+        state.activeSlot = slot; state.game = null; state.location = null; state.missionId = null;
+        state.draft = { name: 'Nyx Vale', gender: 'woman', lineage: 'human', archetype: 'street-samurai' };
+        state.screen = 'creator'; render();
+      }
+    }
+    else if (action === 'load-game' || action === 'continue') { stopTitleMusic(); state.screen = 'saves-load'; render(); }
+    else if (action === 'continue-latest') { const decoded = decodeSave(localStorage.getItem(`neon-covenant-save-${button.dataset.slot}`)); if (!decoded.ok) throw new Error(decoded.error); stopTitleMusic(); state.game = migrateGameState(decoded.game); state.activeSlot = Number(button.dataset.slot); state.screen = state.game.combat ? 'combat' : 'city'; persist(); render(); if (state.screen === 'combat') playCombatMusic(); }
     else if (action === 'title') { stopAutoCombat(); stopCombatMusic(); state.screen = 'title'; render(); }
     else if (action === 'title-music') { if (titleMusic.paused) playTitleMusic(); else titleMusic.pause(); }
-    else if (action === 'saves-new') { state.screen = 'saves-new'; render(); }
+    else if (action === 'saves-new') { state.screen = 'saves-load'; render(); }
     else if (action === 'creator') { state.activeSlot = Number(button.dataset.slot); state.screen = 'creator'; render(); }
     else if (action === 'choose') { keepDraftName(); state.draft[button.dataset.field] = button.dataset.value; render(); }
     else if (action === 'start-game') { keepDraftName(); stopTitleMusic(); state.game = createNewGame(state.draft); state.screen = 'city'; state.location = null; persist(); render(); }

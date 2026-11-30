@@ -20,6 +20,13 @@ export function loadSlots(storage = localStorage) {
   });
 }
 
+export function findFirstEmptySlot(storage = localStorage) {
+  for (let slot = 1; slot <= SLOT_COUNT; slot += 1) {
+    if (!storage.getItem(`${PREFIX}${slot}`)) return slot;
+  }
+  return null;
+}
+
 export function saveSlot(slot, game, storage = localStorage) {
   if (slot < 1 || slot > SLOT_COUNT) throw new Error('Invalid save slot');
   const key = `${PREFIX}${slot}`; const temp = `${key}-temp`; const payload = encodeSave(game);
