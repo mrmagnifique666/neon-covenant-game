@@ -51,6 +51,37 @@
 .actor-name{z-index:8;bottom:94px}.hpbar{z-index:8}
 .terrain-key{color:#ffe0a3;border-color:#d8a85a}
 
+/* V5 true diamond projection, opposing facings, scale discipline */
+.isometric-board{display:block;position:relative;overflow:hidden;isolation:isolate}
+.isometric-board:after{content:"";position:absolute;z-index:0;left:12%;right:8%;top:8%;bottom:6%;pointer-events:none;background:radial-gradient(ellipse at center,rgba(78,231,212,.08),transparent 66%)}
+.isometric-board .tile{position:absolute;left:var(--iso-left);top:var(--iso-top);z-index:calc(10 + var(--depth));width:clamp(44px,10.1%,102px);height:clamp(26px,5.4vw,54px);min-height:0;padding:0;transform:translate(-50%,-50%);border:0;background:none;box-shadow:none;overflow:visible}
+.isometric-board .tile:after{content:"";position:absolute;z-index:0;inset:0;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);background:linear-gradient(145deg,rgba(25,49,55,.48),rgba(6,18,24,.62));box-shadow:inset 0 0 0 2px rgba(130,255,239,.18),inset 0 -8px 14px rgba(0,0,0,.28);pointer-events:none}
+.isometric-board .tile:nth-child(odd):after{background:linear-gradient(145deg,rgba(33,59,63,.5),rgba(8,22,28,.64))}
+.isometric-board .tile:hover{z-index:80;background:none;box-shadow:none}
+.isometric-board .tile:hover:after{background:linear-gradient(145deg,rgba(42,103,103,.68),rgba(8,31,37,.72));filter:drop-shadow(0 0 6px rgba(78,231,212,.56))}
+.isometric-board .tile.move-range{background:none;box-shadow:none}
+.isometric-board .tile.move-range:after{background:linear-gradient(145deg,rgba(30,181,169,.5),rgba(8,61,66,.68));box-shadow:inset 0 0 0 3px var(--cyan),inset 0 0 22px rgba(78,231,212,.5);filter:drop-shadow(0 0 4px rgba(78,231,212,.42))}
+.isometric-board .tile.move-range:before{z-index:2;inset:34%;background:var(--cyan);box-shadow:0 0 12px var(--cyan)}
+.isometric-board .tile.attack-range{background:none;box-shadow:none}
+.isometric-board .tile.attack-range:after{background:linear-gradient(145deg,rgba(181,38,67,.62),rgba(70,9,29,.74));box-shadow:inset 0 0 0 3px var(--red),inset 0 0 24px rgba(255,83,110,.56);filter:drop-shadow(0 0 5px rgba(255,83,110,.46))}
+.isometric-board .tile.hazard:after{background:radial-gradient(circle,rgba(168,104,255,.78),rgba(54,21,73,.62) 38%,rgba(7,20,27,.68) 72%)}
+.isometric-board .tile.terrain:after{background:linear-gradient(145deg,rgba(45,39,34,.58),rgba(10,18,22,.68))}
+.isometric-board .terrain-object{z-index:4;bottom:24%;transform-origin:center bottom}
+.isometric-board .terrain-object b{bottom:-17px;font-size:.39rem}
+.isometric-board .terrain-desk .terrain-object i{height:58%;bottom:22%}
+.isometric-board .terrain-crate .terrain-object i{height:78%;bottom:18%}
+.isometric-board .terrain-wall .terrain-object i{height:145%;bottom:10%}
+.isometric-board .actor{z-index:7;left:50%;bottom:28%;width:72%;height:clamp(58px,160%,86px);transform:translateX(-50%);filter:none}
+.isometric-board .combat-sprite{left:50%;bottom:5px;width:clamp(38px,86%,66px);height:100%;object-fit:contain;object-position:center bottom;transform-origin:center bottom}
+.isometric-board .actor.facing-east .combat-sprite{transform:translateX(-50%) scaleX(1)}
+.isometric-board .actor.facing-west .combat-sprite{transform:translateX(-50%) scaleX(-1)}
+.isometric-board .actor.hound{width:108%;height:clamp(48px,125%,70px)}
+.isometric-board .actor.hound .combat-sprite{width:100%;height:100%}
+.isometric-board .actor-shadow{left:14%;right:14%;bottom:2px;height:8px;transform:skewX(-28deg)}
+.isometric-board .actor-name{bottom:calc(100% - 3px);font-size:.48rem;max-width:92px}
+.isometric-board .hpbar{bottom:-7px;width:66%;height:5px}
+.isometric-board .tile.selected-unit:after{filter:drop-shadow(0 0 9px var(--cyan));box-shadow:inset 0 0 0 4px var(--cyan),inset 0 0 25px rgba(78,231,212,.48)}
+
 @media(max-width:1000px){.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}.combat-layout{grid-template-columns:1fr}.combat-side{position:static}.creator-layout{grid-template-columns:1fr}.creator-sheet{position:static;display:grid}.city-map{min-height:760px}.map-node{width:190px}.save-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.screen{padding:12px}.topbar{align-items:flex-start;flex-direction:column}.hud{justify-content:flex-start}.content{padding-top:16px}.hero{background-position:62% center;padding:14px}.hero-content{margin-top:35vh;padding:18px 10px}.title{font-size:clamp(4rem,21vw,6.5rem)}.tagline{font-size:.96rem}.save-grid,.cols-2,.cols-3,.cols-4,.choice-grid,.archetype-grid{grid-template-columns:1fr}.portrait-save{grid-template-columns:84px 1fr}.portrait-save img{width:84px;height:110px}.character-sheet,.creator-sheet{grid-template-columns:1fr}.sheet-portrait{height:330px}.stats-grid.compact{grid-template-columns:repeat(2,1fr)}.city-heading{align-items:flex-start;flex-direction:column}.city-map{min-height:auto;padding:70px 10px 65px;display:grid;grid-template-columns:1fr;gap:10px;background-position:center}.map-node{position:relative!important;inset:auto!important;width:100%;min-height:64px}.district-label{display:none}.map-legend{left:10px;right:10px}.city-panel{inset:8px;padding:18px 12px}.equipment-slots,.loadout-list{grid-template-columns:1fr}.squad-card{grid-template-columns:52px 1fr}.battlefield{grid-template-columns:repeat(9,minmax(37px,1fr));padding:6px;aspect-ratio:auto;min-height:360px}.tile{min-height:51px}.actor{transform:translateX(-50%) scale(.8);transform-origin:bottom center}.actor-name{display:none}.combat-header{align-items:flex-start;flex-direction:column}.range-legend{margin-bottom:8px}.combat-character{grid-template-columns:72px 1fr}.combat-character img{width:72px;height:90px}.toast{right:10px;bottom:10px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;animation:none!important;transition:none!important}}
