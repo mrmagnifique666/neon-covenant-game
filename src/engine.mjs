@@ -1,6 +1,6 @@
 import {
-  ARCHETYPES, ARMOURS, BALANCE, CYBERWARE, ITEMS, LINEAGES, MISSION_TEMPLATES,
-  PRONOUNS, RECRUITS, REPUTATION_TIERS, WEAPONS,
+  ARCHETYPES, ARMOURS, BALANCE, CAMPAIGN_MISSIONS, CYBERWARE, DISTRICTS, ITEMS, LINEAGES, MISSION_TEMPLATES,
+  PREPARATION_OPTIONS, PRONOUNS, RECRUITS, REPUTATION_TIERS, WEAPONS,
 } from './data.mjs';
 
 const clone = (value) => structuredClone(value);
@@ -39,6 +39,96 @@ export function getReputationTier(rep) {
   return [...REPUTATION_TIERS].reverse().find((tier) => rep >= tier.rep) || REPUTATION_TIERS[0];
 }
 
+const DISTRICT_IDS = Object.keys(DISTRICTS);
+const CLIENTS = ['Fixer Calyx', 'Mara Quill', 'Zero Kade', 'Dock Compact', 'Civic Containment', 'Odd Mercy'];
+const COMPLICATIONS = [
+  'A second crew arrives with a legitimate claim on the objective.',
+  'The client concealed a civilian witness inside the target site.',
+  'Corporate security begins deleting the evidence during the operation.',
+  'The extraction route closes and exposes an undocumented lower level.',
+];
+const CONSEQUENCES = [
+  'Failure raises district security and creates a recovery operation.',
+  'The opposing faction gains leverage and local prices increase.',
+  'A surviving witness changes which faction controls the narrative.',
+  'The district remembers the method, not merely whether the job succeeded.',
+];
+
+function districtState() {
+  return Object.fromEntries(Object.values(DISTRICTS).map((district, index) => [district.id, {
+    id: district.id, name: district.name, faction: district.faction, reputation: 0,
+    heat: 10 + index * 4, security: 1, completedJobs: 0, failedJobs: 0,
+  }]));
+}
+
+function normalizeMission(mission, game, index = 0) {
+  const next = { ...mission };
+  next.kind ||= 'contract';
+  next.repeatable ??= !['story', 'companion', 'investigation', 'recovery'].includes(next.kind);
+  next.districtId ||= DISTRICT_IDS[hashSeed(game.seed, next.id, index) % DISTRICT_IDS.length];
+  next.client ||= CLIENTS[hashSeed(next.id, 'client') % CLIENTS.length];
+  next.approaches ||= ['Infiltrate', 'Negotiate', 'Assault'];
+  next.complication ||= COMPLICATIONS[hashSeed(next.id, 'complication') % COMPLICATIONS.length];
+  next.consequence ||= CONSEQUENCES[hashSeed(next.id, 'consequence') % CONSEQUENCES.length];
+  next.intel ??= 35;
+  next.preparation ??= null;
+  return next;
+}
+
+function campaignRun(game, storyId) {
+  const campaignIndex = CAMPAIGN_MISSIONS.findIndex((entry) => entry.id === storyId);
+  const source = CAMPAIGN_MISSIONS[campaignIndex];
+  if (!source) return null;
+  const mapSeed = hashSeed(game.seed, 'campaign', source.id);
+  return {
+    ...clone(source), id: `story-${source.id}`, storyId: source.id, campaignIndex,
+    siteId: `story-${source.id}`, mapSeed, status: 'active', claimed: false,
+    preparation: null, intel: 50, repeatCount: 0,
+  };
+}
+
+export function migrateGameState(game) {
+  const next = clone(game);
+  next.version = 7;
+  next.missions ||= { offered: [], active: [], completed: [], discoveredSites: [] };
+  for (const key of ['offered', 'active', 'completed', 'discoveredSites']) if (!Array.isArray(next.missions[key])) next.missions[key] = [];
+  next.missions.offered = next.missions.offered.map((mission, index) => normalizeMission(mission, next, index));
+  next.missions.active = next.missions.active.map((mission, index) => normalizeMission(mission, next, index));
+  next.missions.completed = next.missions.completed.map((mission, index) => normalizeMission(mission, next, index));
+  next.city ||= { day: 1, districts: districtState(), expiredContracts: 0 };
+  next.city.day ||= 1; next.city.districts ||= districtState(); next.city.expiredContracts ||= 0;
+  for (const district of Object.values(DISTRICTS)) next.city.districts[district.id] ||= districtState()[district.id];
+  next.campaign ||= {
+    act: 1, currentStoryId: CAMPAIGN_MISSIONS[0].id, completed: [], decisions: [], pressure: 0,
+    evidence: { clues: [], contradictions: [], theory: 'The Saint broadcast is connected to Morrow Biodyne.' },
+    loyalty: { mara: 0, zero: 0, crew: 0 },
+  };
+  next.campaign.completed ||= []; next.campaign.decisions ||= []; next.campaign.pressure ||= 0;
+  next.campaign.evidence ||= { clues: [], contradictions: [], theory: 'The Saint broadcast is connected to Morrow Biodyne.' };
+  next.campaign.evidence.clues ||= []; next.campaign.evidence.contradictions ||= [];
+  next.campaign.loyalty ||= { mara: 0, zero: 0, crew: 0 };
+  if (next.campaign.currentStoryId === undefined) next.campaign.currentStoryId = CAMPAIGN_MISSIONS[0].id;
+  return next;
+}
+
+export function getCurrentStoryMission(game) {
+  const current = migrateGameState(game);
+  const source = CAMPAIGN_MISSIONS.find((entry) => entry.id === current.campaign.currentStoryId);
+  return source ? clone(source) : null;
+}
+
+export function beginStoryMission(game) {
+  const next = migrateGameState(game);
+  const storyId = next.campaign.currentStoryId;
+  if (!storyId) throw new Error('The campaign is complete');
+  if (next.missions.active.some((mission) => mission.storyId === storyId)) throw new Error('Story operation is already active');
+  const run = campaignRun(next, storyId);
+  if (!run) throw new Error('Story operation unavailable');
+  next.missions.active.push(run);
+  if (!next.missions.discoveredSites.includes(run.siteId)) next.missions.discoveredSites.push(run.siteId);
+  return next;
+}
+
 export function createNewGame(options, context = {}) {
   const archetype = ARCHETYPES[options.archetype]; const lineage = LINEAGES[options.lineage]; const pronouns = PRONOUNS[options.gender];
   if (!archetype) throw new Error(`Unknown archetype: ${options.archetype}`);
@@ -53,13 +143,14 @@ export function createNewGame(options, context = {}) {
     hp: maxHp, maxHp, armour: ARMOURS[archetype.startingGear[1]]?.dr || 0, abilities: [...archetype.abilities],
     cyberware: [], glyphDebt: 0, status: [], equipment: { weapon: archetype.startingGear[0], armour: archetype.startingGear[1], ammo: 'standard' },
   };
-  return {
-    schemaVersion: 1, version: 1, id: makeId('game', context), seed, rngCalls: 0, createdAt: now, updatedAt: now, playMs: 0,
+  const game = {
+    schemaVersion: 1, version: 7, id: makeId('game', context), seed, rngCalls: 0, createdAt: now, updatedAt: now, playMs: 0,
     level: 1, streetRep: 0, wallet: BALANCE.startingWallet, resources: { alloy: 2, circuits: 2, essence: 1 }, location: 'city',
     protagonistId, characters: { [protagonistId]: character }, squad: { active: [protagonistId], reserve: [] },
     inventory: [archetype.startingGear[2]], ammo: { standard: 999, 'armour-piercing': 8, shock: 5, 'wyr-round': 4 },
     missions: { offered: [], active: [], completed: [], discoveredSites: [] }, upgrades: {}, combat: null, flags: {}, turn: 0,
   };
+  return migrateGameState(game);
 }
 
 export function getPawnDeals(gameSeed, now, catalog = Object.values(ITEMS), count = 5) {
@@ -95,21 +186,32 @@ export function setActiveSquad(game, ids) {
 }
 
 export function generateMissionOffers(game, count = 3) {
-  const tier = getReputationTier(game.streetRep); const random = rng(hashSeed(game.seed, game.turn, game.streetRep, 'offers'));
+  const current = migrateGameState(game);
+  const tier = getReputationTier(current.streetRep); const random = rng(hashSeed(current.seed, current.turn, current.streetRep, current.city.day, 'offers'));
   const templates = Object.values(MISSION_TEMPLATES).filter((entry) => entry.minTier <= tier.maxThreat);
   const offers = []; const pool = [...templates];
   while (offers.length < count && pool.length) {
     const template = pool.splice(Math.floor(random() * pool.length), 1)[0];
     const threat = clamp(template.minTier, Math.min(template.maxTier, tier.maxThreat + 1), template.minTier + Math.floor(random() * 2));
-    const mapSeed = hashSeed(game.seed, game.turn, template.id, offers.length);
-    const pay = Math.round(template.basePay * (1 + .25 * (threat - 1)) * (.9 + game.streetRep / 1000));
-    offers.push({ id: `mission-${mapSeed.toString(36)}`, templateId: template.id, title: `${template.name}: ${['Glass District', 'Floodline', 'Morrow Stack', 'Ash Market'][Math.floor(random() * 4)]}`, objective: template.objective, threat, pay, rep: template.rep, xp: Math.round(40 * threat ** 1.6), mapSeed, status: 'offered', repeatCount: 0 });
+    const districtId = DISTRICT_IDS[Math.floor(random() * DISTRICT_IDS.length)];
+    const district = current.city.districts[districtId];
+    const mapSeed = hashSeed(current.seed, current.turn, current.city.day, template.id, offers.length);
+    const pay = Math.round(template.basePay * (1 + .25 * (threat - 1)) * (.9 + current.streetRep / 1000) * (1 + district.heat / 250));
+    offers.push({
+      id: `mission-${mapSeed.toString(36)}`, templateId: template.id,
+      title: `${template.name}: ${DISTRICTS[districtId].name}`, objective: template.objective,
+      kind: 'contract', repeatable: true, districtId, client: CLIENTS[Math.floor(random() * CLIENTS.length)],
+      threat, pay, rep: template.rep, xp: Math.round(40 * threat ** 1.6), mapSeed, status: 'offered', repeatCount: 0,
+      deadlineDay: current.city.day + 2 + Math.floor(random() * 3), approaches: ['Infiltrate', 'Negotiate', 'Assault'],
+      complication: COMPLICATIONS[Math.floor(random() * COMPLICATIONS.length)], consequence: CONSEQUENCES[Math.floor(random() * CONSEQUENCES.length)],
+      intel: 35, preparation: null,
+    });
   }
   return offers;
 }
 
 export function acceptMission(game, missionId) {
-  const next = clone(game); const index = next.missions.offered.findIndex((mission) => mission.id === missionId);
+  const next = migrateGameState(game); const index = next.missions.offered.findIndex((mission) => mission.id === missionId);
   if (index < 0) throw new Error('Mission not offered');
   const mission = next.missions.offered.splice(index, 1)[0]; mission.status = 'active'; mission.siteId ||= mission.id; next.missions.active.push(mission);
   if (!next.missions.discoveredSites.includes(mission.siteId)) next.missions.discoveredSites.push(mission.siteId);
@@ -121,7 +223,8 @@ export function repeatMission(game, siteId) {
   const history = game.missions.completed.filter((mission) => (mission.siteId || mission.id) === siteId);
   if (!history.length) throw new Error('Mission site has not been completed');
   const source = history.at(-1); const repeatCount = Math.max(...history.map((mission) => mission.repeatCount || 0)) + 1;
-  const next = clone(game);
+  if (source.repeatable === false) throw new Error('Mission site cannot be repeated');
+  const next = migrateGameState(game);
   const run = {
     ...clone(source), id: `${siteId}-repeat-${repeatCount}`, siteId, repeatCount,
     title: source.title.replace(/ · Revisit \d+$/, '') + ` · Revisit ${repeatCount}`,
@@ -130,6 +233,22 @@ export function repeatMission(game, siteId) {
     status: 'active', claimed: false,
   };
   next.missions.active.push(run); next.updatedAt = Date.now();
+  return next;
+}
+
+export function prepareMission(game, missionId, preparationId) {
+  const option = PREPARATION_OPTIONS[preparationId];
+  if (!option) throw new Error('Unknown preparation');
+  const next = migrateGameState(game);
+  const mission = next.missions.active.find((entry) => entry.id === missionId);
+  if (!mission) throw new Error('Mission not active');
+  if (mission.preparation) throw new Error('Mission already prepared');
+  if (option.cost && next.wallet < option.cost) throw new Error('Insufficient Neon Yen');
+  if (option.essenceCost && (next.resources.essence || 0) < option.essenceCost) throw new Error('Insufficient essence');
+  next.wallet -= option.cost || 0;
+  if (option.essenceCost) next.resources.essence -= option.essenceCost;
+  mission.preparation = { ...clone(option), selectedAtDay: next.city.day };
+  mission.intel = Math.min(100, Number(mission.intel || 0) + Number(option.intelBonus || 0));
   return next;
 }
 
@@ -219,7 +338,7 @@ export function generateMissionMap(mission, squadSize = 1) {
   const terrain = config.terrain.map(([x, y, type]) => ({ x, y, type, ...TERRAIN_RULES[type], label: `${config.name} ${TERRAIN_RULES[type].label.toLowerCase()}` }));
   const tacticalPositions = config.positions.map(([x, y, type]) => ({ x, y, type, ...POSITION_RULES[type] }));
   const occupied = new Set([...playerSpawns, ...terrain].map((position) => `${position.x},${position.y}`));
-  const enemies = []; const count = 2 + mission.threat * 2;
+  const enemies = []; const count = Math.max(1, 2 + mission.threat * 2 - Number(mission.preparation?.enemyReduction || 0));
   for (let i = 0; i < count; i++) {
     let pos; let attempts = 0;
     do {
@@ -301,17 +420,68 @@ export function applyArmouryMod(game, itemId, modId) {
   next.upgrades[itemId] = Array.from(new Set([...(next.upgrades[itemId] || []), modId])); return next;
 }
 
-export function resolveMissionVictory(game, missionId, combatUnits = []) {
-  const next = clone(game); const index = next.missions.active.findIndex((mission) => mission.id === missionId);
+function advanceCity(next) {
+  next.city.day += 1;
+  const before = next.missions.offered.length;
+  next.missions.offered = next.missions.offered.filter((mission) => !mission.deadlineDay || mission.deadlineDay >= next.city.day);
+  next.city.expiredContracts += before - next.missions.offered.length;
+  for (const district of Object.values(next.city.districts)) district.heat = Math.max(0, district.heat - 1);
+}
+
+export function resolveMissionOutcome(game, missionId, outcome = 'victory', combatUnits = []) {
+  const next = migrateGameState(game); const index = next.missions.active.findIndex((mission) => mission.id === missionId);
   if (index < 0) return next;
-  const mission = next.missions.active.splice(index, 1)[0]; if (next.missions.completed.some((entry) => entry.id === mission.id && entry.claimed)) return next;
+  if (!['victory', 'failure'].includes(outcome)) throw new Error('Invalid mission outcome');
+  const mission = next.missions.active.splice(index, 1)[0];
+  if (next.missions.completed.some((entry) => entry.id === mission.id && entry.claimed)) return next;
   mission.siteId ||= mission.id;
-  if (!Array.isArray(next.missions.discoveredSites)) next.missions.discoveredSites = [];
   if (!next.missions.discoveredSites.includes(mission.siteId)) next.missions.discoveredSites.push(mission.siteId);
-  mission.status = 'completed'; mission.claimed = true; next.missions.completed.push(mission); next.wallet += mission.pay; next.streetRep += mission.rep; next.level = Math.max(1, Math.floor(next.streetRep / 120) + 1);
-  for (const id of next.squad.active) { const unit = combatUnits.find((entry) => entry.id === id); if (unit) next.characters[id].hp = Math.max(1, unit.hp); next.characters[id].xp += mission.xp; }
-  const lootPool = Object.values(ITEMS).filter((item) => item.tier <= mission.threat + 1); const loot = lootPool[hashSeed(mission.mapSeed, 'loot') % lootPool.length]; if (loot) next.inventory.push(loot.id);
-  next.turn += 1; return next;
+  mission.status = outcome === 'victory' ? 'completed' : 'failed'; mission.claimed = outcome === 'victory';
+  mission.resolvedDay = next.city.day; next.missions.completed.push(mission);
+  const district = next.city.districts[mission.districtId] || next.city.districts.morrow;
+  if (outcome === 'victory') {
+    next.wallet += mission.pay; next.streetRep += mission.rep; next.level = Math.max(1, Math.floor(next.streetRep / 120) + 1);
+    district.reputation += Math.max(2, Math.round(mission.rep / 2)); district.heat = Math.min(100, district.heat + 4); district.completedJobs += 1;
+    for (const id of next.squad.active) {
+      const unit = combatUnits.find((entry) => entry.id === id);
+      if (unit) next.characters[id].hp = Math.max(1, unit.hp);
+      next.characters[id].xp += mission.xp;
+    }
+    const lootPool = Object.values(ITEMS).filter((entry) => entry.tier <= mission.threat + 1);
+    const loot = lootPool[hashSeed(mission.mapSeed, 'loot') % lootPool.length]; if (loot) next.inventory.push(loot.id);
+  } else {
+    district.heat = Math.min(100, district.heat + 16); district.security = Math.min(4, district.security + 1); district.failedJobs += 1;
+    next.streetRep = Math.max(0, next.streetRep - Math.max(4, Math.round(mission.rep / 2)));
+    for (const id of next.squad.active) next.characters[id].hp = Math.max(1, next.characters[id].hp);
+  }
+  if (mission.storyId) {
+    next.campaign.completed.push({ id: mission.storyId, outcome, day: next.city.day, consequence: mission.consequence });
+    next.campaign.decisions.push({ missionId: mission.storyId, outcome, consequence: mission.consequence, day: next.city.day });
+    next.campaign.pressure = Math.min(100, next.campaign.pressure + (outcome === 'victory' ? 3 : 12));
+    const found = outcome === 'victory' ? mission.clues || [] : (mission.clues?.length ? [`Damaged: ${mission.clues[0]}`] : []);
+    next.campaign.evidence.clues = [...new Set([...next.campaign.evidence.clues, ...found])];
+    if (mission.kind === 'companion') {
+      const loyaltyKey = mission.storyId === 'chrome-mercy' ? 'mara' : mission.storyId === 'zero-hour' ? 'zero' : 'crew';
+      next.campaign.loyalty[loyaltyKey] = (next.campaign.loyalty[loyaltyKey] || 0) + (outcome === 'victory' ? 2 : -1);
+    }
+    const following = CAMPAIGN_MISSIONS[mission.campaignIndex + 1] || null;
+    next.campaign.currentStoryId = following?.id || null;
+    next.campaign.act = following?.act || 3;
+  } else if (outcome === 'failure' && mission.kind === 'contract') {
+    const recovery = {
+      ...clone(mission), id: `${mission.id}-recovery`, sourceMissionId: mission.id, kind: 'recovery', repeatable: false,
+      title: `Recovery: ${mission.title}`, objective: `Recover what was lost after the failed operation: ${mission.objective}`,
+      threat: Math.min(4, mission.threat + 1), pay: Math.max(60, Math.round(mission.pay * .6)), rep: Math.max(2, Math.round(mission.rep * .7)),
+      xp: Math.max(20, Math.round(mission.xp * .75)), mapSeed: hashSeed(mission.mapSeed, 'recovery'), status: 'active', claimed: false,
+      deadlineDay: next.city.day + 2, preparation: null, intel: 20,
+    };
+    next.missions.active.push(recovery);
+  }
+  next.turn += 1; advanceCity(next); return next;
+}
+
+export function resolveMissionVictory(game, missionId, combatUnits = []) {
+  return resolveMissionOutcome(game, missionId, 'victory', combatUnits);
 }
 
 export { hashSeed };

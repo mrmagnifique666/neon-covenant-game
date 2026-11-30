@@ -122,6 +122,64 @@ export const MISSION_TEMPLATES = Object.freeze({
   ledger: { id: 'ledger', name: 'Debt Ledger', objective: 'Negotiate, infiltrate or settle the account', minTier: 1, maxTier: 4, basePay: 280, rep: 15 },
 });
 
+export const DISTRICTS = Object.freeze({
+  morrow: { id: 'morrow', name: 'Morrow Stack', faction: 'Morrow Biodyne', description: 'Clinics, executive towers and licensed miracles.' },
+  floodline: { id: 'floodline', name: 'Floodline', faction: 'The Dock Compact', description: 'Cargo rails, drowned blocks and contraband unions.' },
+  glass: { id: 'glass', name: 'Glass Market', faction: 'The Glass Choir', description: 'Nightlife, information brokers and ritual commerce.' },
+  veil: { id: 'veil', name: 'Veil Ward', faction: 'Civic Containment', description: 'Sealed archives, rift damage and forbidden infrastructure.' },
+});
+
+export const PREPARATION_OPTIONS = Object.freeze({
+  'drone-recon': { id: 'drone-recon', name: 'Drone reconnaissance', description: 'Map patrols and firing lanes before deployment.', cost: 180, intelBonus: 25, accuracyBonus: .08 },
+  'inside-bribe': { id: 'inside-bribe', name: 'Bribe an insider', description: 'Remove one hostile from the operation before contact.', cost: 260, intelBonus: 15, enemyReduction: 1 },
+  'veil-ward': { id: 'veil-ward', name: 'Commission a veil ward', description: 'Protect the squad from the opening exchange.', essenceCost: 1, intelBonus: 10, armourBonus: 2 },
+});
+
+const story = (id, title, act, kind, templateId, districtId, threat, pay, rep, xp, objective, client, antagonist, complication, consequence, clues = []) => ({
+  id, title, act, kind, templateId, districtId, threat, pay, rep, xp, objective, client, antagonist,
+  complication, consequence, clues, repeatable: false,
+  approaches: ['Infiltrate', 'Negotiate', 'Assault'],
+});
+
+export const CAMPAIGN_MISSIONS = Object.freeze([
+  story('ashes-at-morrow', 'Ashes at Morrow', 1, 'story', 'extraction', 'morrow', 1, 260, 14, 80,
+    'Extract clinic auditor Nia Sorn before Morrow Biodyne erases her testimony.', 'Fixer Calyx', 'Morrow Recovery Unit',
+    'Sorn refuses extraction until you recover a patient ledger.', 'Saving the ledger exposes illegal spirit-binding trials.', ['Patient Ledger', 'Sorn Testimony']),
+  story('saint-in-static', 'The Saint in Static', 1, 'investigation', 'data-heist', 'glass', 1, 290, 16, 95,
+    'Trace a pirate broadcast carrying the voice of a woman declared dead.', 'Mara Quill', 'Choir Signal Custodians',
+    'The broadcast knows your callsign and redirects the security grid.', 'The signal identifies a hidden archive beneath Morrow Stack.', ['Saint Broadcast', 'Choir Cipher']),
+  story('debt-in-glass', 'A Debt in Glass', 1, 'story', 'ledger', 'glass', 2, 360, 20, 120,
+    'Settle a blood-debt without allowing the Choir to claim your crew.', 'The Glass Choir', 'Ledger Advocate Serac',
+    'The debtor is the engineer who built your HQ defences.', 'Whoever owns the debt gains access to Covenant HQ.', ['Serac Contract']),
+  story('chrome-mercy', 'Chrome Mercy', 1, 'companion', 'rescue', 'morrow', 2, 390, 22, 130,
+    'Help Mara free children being prepared for corporate spirit grafts.', 'Mara Quill', 'Dr. Ilyan Voss',
+    'The surgical wing can be evacuated or used to preserve evidence, not both.', 'Mara remembers whether you chose lives or proof.', ['Graft Schedule']),
+  story('cold-ledger', 'Cold Ledger', 2, 'story', 'cache-raid', 'floodline', 2, 430, 24, 150,
+    'Recover the city debt index before the Dock Compact auctions it.', 'Zero Kade', 'Compact Auditor Rusk',
+    'The index contains a contract signed by your missing predecessor.', 'Publishing the index destabilizes every district market.', ['Covenant Predecessor File']),
+  story('choir-beneath', 'The Choir Beneath', 2, 'investigation', 'sabotage', 'veil', 2, 470, 26, 165,
+    'Disable three resonance anchors feeding voices into the city grid.', 'Civic Containment', 'The Buried Choir',
+    'Each disabled anchor erases one trapped memory permanently.', 'The surviving memories accuse a member of your crew.', ['Anchor Memory', 'Buried Choir Map']),
+  story('zero-hour', 'Zero Hour', 2, 'companion', 'data-heist', 'floodline', 3, 520, 28, 180,
+    'Break Zero Kade into the server that manufactured their identity.', 'Zero Kade', 'Identity Foundry Nine',
+    'Zero discovers three original bodies tied to the same consciousness.', 'Zero chooses which life is real based on your evidence.', ['Foundry Birth Record']),
+  story('mirror-saint', 'The Mirror Saint', 2, 'story', 'extraction', 'morrow', 3, 560, 30, 195,
+    'Extract the source of the Saint broadcast from a sealed biodyne tower.', 'Nia Sorn', 'Morrow Black Clinic',
+    'The source is a copied mind distributed across four patients.', 'Any extraction defines who the city will call the Saint.', ['Saint Identity Matrix']),
+  story('black-covenant', 'The Black Covenant', 3, 'story', 'bounty', 'glass', 3, 620, 34, 220,
+    'Stop a rival crew using your name to execute faction leaders.', 'Council of Fixers', 'The Black Covenant',
+    'The rival leader carries memories from your first night in Sable Reach.', 'The city decides which Covenant deserves the name.', ['Rival Memory Shard']),
+  story('floodline-exodus', 'Floodline Exodus', 3, 'companion', 'courier', 'floodline', 3, 680, 36, 235,
+    'Escort thousands of stolen identity keys through a collapsing district.', 'Dock Compact Dissidents', 'Morrow Interdiction',
+    'Only one route can save both the keys and the refugees.', 'Floodline becomes sanctuary, police state or graveyard.', ['Exodus Manifest']),
+  story('crown-of-veil', 'Crown of the Veil', 3, 'investigation', 'breach', 'veil', 4, 780, 42, 270,
+    'Enter the containment breach and identify who has been directing it.', 'The Saint', 'Civic Containment Director',
+    'Every faction offers a different method for sealing the breach.', 'Your accumulated evidence determines which explanation is visible.', ['Veil Origin', 'Director Confession']),
+  story('covenant-breaker', 'Covenant Breaker', 3, 'story', 'breach', 'morrow', 4, 920, 50, 320,
+    'Decide who controls the Saint, the Veil and the future of Sable Reach.', 'Your Crew', 'Morrow Executive Synod',
+    'The final target changes according to crew loyalty and district power.', 'Your choices establish one of four futures for the city.', ['Final Covenant']),
+]);
+
 export const REPUTATION_TIERS = Object.freeze([
   { rep: 0, name: 'Unblooded', maxThreat: 1 }, { rep: 40, name: 'Known', maxThreat: 2 },
   { rep: 120, name: 'Trusted', maxThreat: 2 }, { rep: 260, name: 'Named', maxThreat: 3 },

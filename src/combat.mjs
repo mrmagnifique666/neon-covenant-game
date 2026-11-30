@@ -41,7 +41,7 @@ export function getTacticalContext(combat, attacker, target) {
   return {
     ...shot,
     coverPenalty: Math.max(shot.coverPenalty, Number(targetPosition?.coverBonus || 0)),
-    accuracyBonus: Number(attackerPosition?.accuracyBonus || 0),
+    accuracyBonus: Number(attackerPosition?.accuracyBonus || 0) + Number(attacker.missionAccuracyBonus || 0),
     damageBonus: Number(attackerPosition?.damageBonus || 0),
     attackerPosition: attackerPosition || null,
     targetPosition: targetPosition || null,
@@ -107,7 +107,8 @@ export function createCombat(game, mission) {
     const armour = ARMOURS[character.equipment.armour] || { dr: 0, evasion: 0 };
     units.push({
       ...clone(character), team: 'player', x: map.playerSpawns[index].x, y: map.playerSpawns[index].y,
-      armour: armour.dr, evasion: 8 + character.stats.agility + armour.evasion, ap: BALANCE.baseAp,
+      armour: armour.dr + Number(mission.preparation?.armourBonus || 0), evasion: 8 + character.stats.agility + armour.evasion, ap: BALANCE.baseAp,
+      missionAccuracyBonus: Number(mission.preparation?.accuracyBonus || 0),
     });
   });
   map.enemies.forEach((enemy) => units.push({ ...enemy, team: 'enemy', ap: BALANCE.baseAp, status: [] }));
