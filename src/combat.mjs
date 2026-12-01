@@ -50,6 +50,7 @@ export function getTacticalContext(combat, attacker, target) {
 
 function reachableTiles(combat, unit, maxSteps = 2) {
   const blocked = new Set((combat.map.terrain || []).filter((entry) => entry.blocksMove).map(keyOf));
+  for (const cell of combat.map.cells || []) if (cell.open === false) blocked.add(keyOf(cell));
   const occupied = new Set(combat.units.filter((entry) => entry.hp > 0 && entry.id !== unit.id).map(keyOf));
   const seen = new Map([[keyOf(unit), 0]]); const queue = [{ x: unit.x, y: unit.y, steps: 0 }]; const result = [];
   while (queue.length) {
@@ -125,6 +126,7 @@ export function moveUnit(combat, unitId, destination) {
   if (!unit || unit.team !== 'player' || unit.ap < 1 || next.phase !== 'player') throw new Error('Unit cannot move');
   if (distance(unit, destination) > 2 || destination.x < 0 || destination.y < 0 || destination.x >= next.map.width || destination.y >= next.map.height) throw new Error('Destination out of range');
   if ((next.map.terrain || []).some((entry) => entry.blocksMove && entry.x === destination.x && entry.y === destination.y)) throw new Error('Destination blocked by terrain');
+  if ((next.map.cells || []).some((entry) => entry.open === false && entry.x === destination.x && entry.y === destination.y)) throw new Error('Destination outside the playable floor');
   if (next.units.some((entry) => entry.hp > 0 && entry.x === destination.x && entry.y === destination.y)) throw new Error('Tile occupied');
   if (!reachableTiles(next, unit, 2).some((entry) => entry.x === destination.x && entry.y === destination.y)) throw new Error('Destination blocked by terrain');
   unit.x = destination.x; unit.y = destination.y; unit.ap -= 1;

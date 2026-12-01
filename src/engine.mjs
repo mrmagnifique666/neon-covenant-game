@@ -2,6 +2,8 @@ import {
   ARCHETYPES, ARMOURS, BALANCE, CAMPAIGN_MISSIONS, CYBERWARE, DISTRICTS, ITEMS, LINEAGES, MISSION_TEMPLATES,
   PREPARATION_OPTIONS, PRONOUNS, RECRUITS, REPUTATION_TIERS, WEAPONS,
 } from './data.mjs';
+import { PLAYER_PORTRAITS, PORTRAITS_BY_ID } from './player-portraits.mjs';
+import { getLocationManifest, getMissionLocationOptions } from './location-manifests.mjs';
 
 const clone = (value) => structuredClone(value);
 const clamp = (min, max, value) => Math.max(min, Math.min(max, value));
@@ -82,6 +84,7 @@ function campaignRun(game, storyId) {
   const mapSeed = hashSeed(game.seed, 'campaign', source.id);
   return {
     ...clone(source), id: `story-${source.id}`, storyId: source.id, campaignIndex,
+    missionCatalogId: `M${String(campaignIndex + 1).padStart(2, '0')}`, locationId: null,
     siteId: `story-${source.id}`, mapSeed, status: 'active', claimed: false,
     preparation: null, intel: 50, repeatCount: 0,
   };
@@ -89,7 +92,7 @@ function campaignRun(game, storyId) {
 
 export function migrateGameState(game) {
   const next = clone(game);
-  next.version = 7;
+  next.version = 10;
   next.missions ||= { offered: [], active: [], completed: [], discoveredSites: [] };
   for (const key of ['offered', 'active', 'completed', 'discoveredSites']) if (!Array.isArray(next.missions[key])) next.missions[key] = [];
   next.missions.offered = next.missions.offered.map((mission, index) => normalizeMission(mission, next, index));
@@ -108,6 +111,18 @@ export function migrateGameState(game) {
   next.campaign.evidence.clues ||= []; next.campaign.evidence.contradictions ||= [];
   next.campaign.loyalty ||= { mara: 0, zero: 0, crew: 0 };
   if (next.campaign.currentStoryId === undefined) next.campaign.currentStoryId = CAMPAIGN_MISSIONS[0].id;
+  for (const group of ['offered', 'active', 'completed']) {
+    next.missions[group] = next.missions[group].map((mission) => {
+      if (!mission.storyId) return mission;
+      const index = CAMPAIGN_MISSIONS.findIndex((entry) => entry.id === mission.storyId);
+      return { ...mission, campaignIndex: index, missionCatalogId: `M${String(index + 1).padStart(2, '0')}`, locationId: mission.locationId || null };
+    });
+  }
+  const protagonist = next.characters?.[next.protagonistId];
+  if (protagonist && !protagonist.portraitId) {
+    protagonist.portraitId = PLAYER_PORTRAITS.find((portrait) => portrait.sex === protagonist.gender && portrait.archetype === protagonist.archetype)?.id
+      || PLAYER_PORTRAITS.find((portrait) => portrait.archetype === protagonist.archetype)?.id;
+  }
   return next;
 }
 
@@ -129,6 +144,20 @@ export function beginStoryMission(game) {
   return next;
 }
 
+export function selectMissionLocation(game, missionId, locationId) {
+  const next = migrateGameState(game);
+  const mission = next.missions.active.find((entry) => entry.id === missionId);
+  if (!mission) throw new Error('Mission not active');
+  if (!mission.missionCatalogId) throw new Error('Location variants are available for campaign operations');
+  const option = getLocationManifest(locationId);
+  if (!option || option.missionId !== mission.missionCatalogId) throw new Error('Location does not belong to this mission');
+  mission.locationId = option.id;
+  mission.locationName = option.name;
+  mission.locationHook = option.hook;
+  mission.mapSeed = hashSeed(mission.mapSeed, option.id);
+  return next;
+}
+
 export function createNewGame(options, context = {}) {
   const archetype = ARCHETYPES[options.archetype]; const lineage = LINEAGES[options.lineage]; const pronouns = PRONOUNS[options.gender];
   if (!archetype) throw new Error(`Unknown archetype: ${options.archetype}`);
@@ -137,9 +166,13 @@ export function createNewGame(options, context = {}) {
   const seed = Number(context.seed ?? Date.now()) >>> 0; const now = Number(context.now ?? Date.now());
   const protagonistId = makeId('runner', context); const stats = addStats(lineage.statMods, archetype.statMods);
   const maxHp = 28 + stats.vitality * 6 + stats.strength * 2;
+  const selectedPortrait = PORTRAITS_BY_ID[options.portraitId];
+  const portrait = selectedPortrait?.sex === options.gender && selectedPortrait?.archetype === options.archetype
+    ? selectedPortrait
+    : PLAYER_PORTRAITS.find((entry) => entry.sex === options.gender && entry.archetype === options.archetype);
   const character = {
     id: protagonistId, name: String(options.name || 'Unknown Runner').trim().slice(0, 24) || 'Unknown Runner', gender: options.gender,
-    pronouns: { ...pronouns }, lineage: lineage.id, archetype: archetype.id, level: 1, xp: 0, stats,
+    pronouns: { ...pronouns }, lineage: lineage.id, archetype: archetype.id, portraitId: options.portraitId || portrait?.id || null, level: 1, xp: 0, stats,
     hp: maxHp, maxHp, armour: ARMOURS[archetype.startingGear[1]]?.dr || 0, abilities: [...archetype.abilities],
     cyberware: [], glyphDebt: 0, status: [], equipment: { weapon: archetype.startingGear[0], armour: archetype.startingGear[1], ammo: 'standard' },
   };
@@ -332,6 +365,32 @@ function getMapTheme(templateId) {
 }
 
 export function generateMissionMap(mission, squadSize = 1) {
+  const location = mission.locationId ? getLocationManifest(mission.locationId) : null;
+  if (mission.locationId && !location) throw new Error(`Unknown mission location: ${mission.locationId}`);
+  if (location) {
+    const random = rng(hashSeed(mission.mapSeed, location.id));
+    const [, config] = getMapTheme(mission.templateId);
+    const requestedSquad = Math.max(1, Math.min(6, squadSize));
+    const playerSpawns = location.playerSpawns.slice(0, requestedSquad).map((entry) => ({ ...entry }));
+    if (playerSpawns.length < requestedSquad) throw new Error(`${location.id} does not support this squad size`);
+    const count = Math.max(1, 2 + mission.threat * 2 - Number(mission.preparation?.enemyReduction || 0));
+    if (count > location.enemySpawns.length) throw new Error(`${location.id} has insufficient enemy spawn candidates`);
+    const enemies = [];
+    for (let i = 0; i < count; i++) {
+      const spawn = location.enemySpawns[i];
+      const hp = 18 + 14 * mission.threat;
+      const enemyType = i === count - 1 ? 'captain' : config.enemyTypes[i % config.enemyTypes.length];
+      const enemyNames = { guard: 'Razor Guard', hound: 'Signal Hound', raider: 'Veil Raider', captain: 'Contract Captain' };
+      enemies.push({ id: `enemy-${mission.mapSeed}-${location.id}-${i}`, name: enemyNames[enemyType], enemyType, x: spawn.x, y: spawn.y, hp, maxHp: hp, armour: 1 + 2 * mission.threat, evasion: 8 + 2 * mission.threat, stats: { strength: 3 + mission.threat, agility: 3 + mission.threat, vitality: 3 + mission.threat, intellect: 2, tech: 2 + mission.threat, will: 3, presence: 2 }, equipment: { weapon: mission.threat >= 3 ? 'longspine-rifle' : 'tinwhistle', armour: null, ammo: 'standard' }, abilities: [], level: mission.threat, stunImmune: i === count - 1 && mission.threat >= 3 });
+    }
+    return {
+      ...clone(location), seed: mission.mapSeed, levels: 2, locationId: location.id,
+      name: location.name, environment: location.visibleLayout, image: location.asset, briefingImage: location.asset,
+      playerSpawns, enemies,
+      cover: location.terrain.filter((entry) => entry.cover > 0).map(({ x, y, type }) => ({ x, y, type })),
+      hazards: location.hazards.map((entry) => ({ ...entry })),
+    };
+  }
   const random = rng(mission.mapSeed); const width = 9; const height = 6;
   const [theme, config] = getMapTheme(mission.templateId);
   const playerSpawns = Array.from({ length: Math.max(1, squadSize) }, (_, i) => ({ x: i % 2, y: Math.min(height - 1, 1 + Math.floor(i / 2) * 2) }));

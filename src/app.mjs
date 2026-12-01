@@ -5,25 +5,27 @@ import {
 import {
   acceptMission, beginStoryMission, createNewGame, equipItem, generateMissionOffers, getCurrentStoryMission, getPawnDeals,
   getReputationTier, healAtDoc, installCyberware, migrateGameState, prepareMission, purchaseItem, recruitCharacter,
-  getMissionIntel, repeatMission, resolveMissionOutcome, setActiveSquad, unequipItem,
+  getMissionIntel, repeatMission, resolveMissionOutcome, selectMissionLocation, setActiveSquad, unequipItem,
 } from './engine.mjs';
 import { attackInCombat, createCombat, endPlayerTurn, getCombatRanges, getNextPlayableUnitId, moveUnit, takeAutoCombatStep, useCombatItem } from './combat.mjs';
 import { decodeSave, deleteSlot, findFirstEmptySlot, saveSlot } from './save.mjs';
+import { PLAYER_PORTRAITS, PORTRAITS_BY_ID, portraitsFor } from './player-portraits.mjs';
+import { getMissionLocationOptions } from './location-manifests.mjs';
 
 const app = document.querySelector('#app');
 const state = {
   screen: 'title', game: null, activeSlot: null, location: null, missionId: null,
   selectedUnitId: null, selectedCharacterId: null, ammo: 'standard', toast: '',
   autoMode: 'stopped', autoTimer: null, actionFx: null, actionFxTimer: null, musicMuted: false,
-  draft: { name: 'Nyx Vale', gender: 'woman', lineage: 'human', archetype: 'street-samurai' },
+  creatorStep: 1,
+  draft: { name: 'Nyx Vale', gender: 'woman', lineage: 'human', archetype: 'street-samurai', portraitId: 'W-SS1' },
 };
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
 const pretty = (value) => String(value ?? '').replaceAll('-', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 const hero = () => state.game?.characters?.[state.game.protagonistId];
 const item = (id) => ITEMS[id] || CYBERWARE[id];
-const portraitId = (character) => character?.templateId || character?.archetype || 'street-samurai';
-const portraitUrl = (character) => `assets/portraits/${portraitId(character)}.png`;
+const portraitUrl = (character) => PORTRAITS_BY_ID[character?.portraitId]?.asset || `assets/portraits/${character?.templateId || character?.archetype || 'street-samurai'}.png`;
 const combatMusic = new Audio('assets/audio/neon-covenant-combat.mp3');
 combatMusic.loop = true; combatMusic.volume = .36;
 const titleMusic = new Audio('assets/audio/neon-covenant-title.mp3');
@@ -128,10 +130,8 @@ function renderTitleV8() {
   const latest = saves[0];
   const lead = latest?.game.characters?.[latest.game.protagonistId];
   const continueMeta = latest ? `<div class="title-save-card clickable-campaign" data-action="continue-latest" data-slot="${latest.slot}" role="button" tabindex="0" aria-label="Continue ${escapeHtml(lead?.name || 'campaign')}, Act ${latest.game.campaign?.act || 1}"><span>LAST COVENANT</span><strong>${escapeHtml(lead?.name || 'Unknown Runner')}</strong><small>Act ${latest.game.campaign?.act || 1} · Day ${latest.game.city?.day || 1} · REP ${latest.game.streetRep || 0}</small></div>` : '';
-  const campaignButtons = latest
-    ? `<button class="btn primary hero-button" data-action="continue-latest" data-slot="${latest.slot}">Continue ${escapeHtml(lead?.name || 'campaign')}</button><button class="btn hero-button" data-action="new-game">New campaign</button><button class="btn hero-button" data-action="load-game">Load game · ${saves.length}</button>`
-    : `<button class="btn primary hero-button" data-action="new-game">Begin campaign</button><button class="btn hero-button" data-action="load-game" disabled>Load game · no saves</button>`;
-  app.innerHTML = `<section class="hero hero-v7"><div class="hero-city-motion"></div><div class="hero-rain"></div><div class="hero-vignette"></div><div class="hero-content hero-v7-content"><div class="eyebrow">Sable Reach // 2097 // A city that remembers</div><h1 class="title v7-title">Neon<span>Covenant</span></h1><p class="tagline v7-tagline">Your crew. Your debts. Your city.</p><p class="title-promise">Lead a deniable crew through twelve authored operations, living district contracts and a conspiracy that changes according to what you save—and what you sacrifice.</p>${continueMeta}<div class="menu title-menu">${campaignButtons}<button class="btn title-sound" data-action="title-music">♪ Covenant Overture</button></div><div class="title-pillars"><span>AUTHORED CAMPAIGN</span><span>LIVING CONTRACTS</span><span>CONSPIRACY EVIDENCE</span></div><p class="footer-note">Original single-player tactical cyberpunk-fantasy RPG · Up to 12 local campaigns · Offline</p></div></section>${state.toast}`;
+  const campaignButtons = `<div class="title-gates"><button class="title-gate create-gate" data-action="new-game"><span>NEW COVENANT</span><strong>Create New Runner</strong><small>Choose archetype, sex and one of 18 portraits</small><b>刀 · ✦ · ⌘</b></button><button class="title-gate load-gate" data-action="load-game" ${latest ? '' : 'disabled'}><span>LOCAL ARCHIVE</span><strong>Load Existing Game</strong><small>${latest ? `${saves.length} saved campaign${saves.length === 1 ? '' : 's'} · ${12 - saves.length} free slots` : 'No saved campaigns yet'}</small><b>▤</b></button></div>`;
+  app.innerHTML = `<section class="hero hero-v7"><div class="hero-city-motion"></div><div class="hero-rain"></div><div class="hero-vignette"></div><div class="hero-content hero-v7-content split-gate"><div class="eyebrow">Sable Reach // 2097 // A city that remembers</div><h1 class="title v7-title">Neon<span>Covenant</span></h1><p class="tagline v7-tagline">Your crew. Your debts. Your city.</p><p class="title-promise">Lead a deniable crew through twelve authored operations, living district contracts and a conspiracy that changes according to what you save—and what you sacrifice.</p>${continueMeta}${campaignButtons}<button class="btn title-sound" data-action="title-music">♪ Covenant Overture</button><div class="title-pillars"><span>AUTHORED CAMPAIGN</span><span>60 TACTICAL LOCATIONS</span><span>18 RUNNER PORTRAITS</span></div><p class="footer-note">Original single-player tactical cyberpunk-fantasy RPG · Up to 12 local campaigns · Offline</p></div></section>${state.toast}`;
 }
 
 function renderSavesV8() {
@@ -176,6 +176,39 @@ function previewStats() {
 function renderCreator() {
   const stats = previewStats(); const archetype = ARCHETYPES[state.draft.archetype]; const lineage = LINEAGES[state.draft.lineage];
   app.innerHTML = shell(`<button class="btn" data-action="title">← Main menu</button><div class="eyebrow">Runner genesis // Autosave slot ${state.activeSlot}</div><h1 class="screen-title">Create your character</h1><p class="subtitle">Choose how you play. Every archetype has unique starting gear, statistics and combat abilities.</p><div class="creator-layout v2"><section><div class="creator-section"><label for="runner-name" class="eyebrow">Callsign</label><input id="runner-name" class="field" maxlength="24" value="${escapeHtml(state.draft.name)}"></div><div class="creator-section"><div class="eyebrow">Gender / pronouns</div><div class="choice-grid">${Object.entries(PRONOUNS).map(([id, p]) => `<button class="choice ${state.draft.gender === id ? 'selected' : ''}" data-action="choose" data-field="gender" data-value="${id}"><strong>${p.label}</strong><span>${p.subject}/${p.object}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Lineage</div><div class="choice-grid">${Object.values(LINEAGES).map((x) => `<button class="choice ${state.draft.lineage === x.id ? 'selected' : ''}" data-action="choose" data-field="lineage" data-value="${x.id}"><strong>${x.name}</strong><span>${x.description}</span></button>`).join('')}</div></div><div class="creator-section"><div class="eyebrow">Archetype</div><div class="archetype-grid">${Object.values(ARCHETYPES).map((x) => `<button class="archetype-card ${state.draft.archetype === x.id ? 'selected' : ''}" data-action="choose" data-field="archetype" data-value="${x.id}"><img src="assets/portraits/${x.id}.png" alt="${x.name}"><span><strong>${x.name}</strong><small>${x.role}</small></span></button>`).join('')}</div></div><button class="btn primary" data-action="start-game">Enter Sable Reach</button></section><aside class="character-sheet creator-sheet"><img class="sheet-portrait" src="assets/portraits/${archetype.id}.png" alt="${archetype.name}"><div class="sheet-body"><div class="eyebrow">Live profile</div><h2>${escapeHtml(state.draft.name || 'Unknown Runner')}</h2><p>${lineage.name} · ${archetype.name}</p><p class="subtitle">${lineage.perk} · ${archetype.role}</p><div class="stats-grid">${Object.entries(stats).map(([k, v]) => `<div class="statbox"><span>${pretty(k)}</span><strong>${v}</strong></div>`).join('')}</div><h3>Starting kit</h3><div class="meta">${archetype.startingGear.map((id) => `<span class="chip">${item(id)?.name || pretty(id)}</span>`).join('')}</div></div></aside></div>`);
+}
+
+function compatiblePortraits() {
+  return portraitsFor(state.draft.archetype, state.draft.gender);
+}
+
+function syncDraftPortrait() {
+  if (!compatiblePortraits().some((portrait) => portrait.id === state.draft.portraitId)) {
+    state.draft.portraitId = compatiblePortraits()[0]?.id;
+  }
+}
+
+function renderCreatorV10() {
+  syncDraftPortrait();
+  const step = state.creatorStep;
+  const stats = previewStats();
+  const archetype = ARCHETYPES[state.draft.archetype];
+  const lineage = LINEAGES[state.draft.lineage];
+  const portrait = PORTRAITS_BY_ID[state.draft.portraitId] || compatiblePortraits()[0];
+  const stepLabels = ['Archetype', 'Sex', 'Portrait', 'Identity'];
+  const progress = `<div class="creator-progress">${stepLabels.map((label, index) => `<span class="${step === index + 1 ? 'active' : step > index + 1 ? 'done' : ''}"><b>${index + 1}</b>${label}</span>`).join('')}</div>`;
+  let body = '';
+  if (step === 1) {
+    body = `<div class="creator-stage"><div class="eyebrow">Step 1 // Combat identity</div><h2>Choose your archetype</h2><p class="subtitle">This choice defines starting gear, statistics and abilities.</p><div class="archetype-grid v10">${Object.values(ARCHETYPES).map((entry) => { const preview = portraitsFor(entry.id, state.draft.gender)[0]; return `<button class="archetype-card ${state.draft.archetype === entry.id ? 'selected' : ''}" data-action="choose" data-field="archetype" data-value="${entry.id}"><img src="${preview?.asset || `assets/portraits/${entry.id}.png`}" alt="${entry.name}"><span><strong>${entry.name}</strong><small>${entry.role}</small><em>${entry.abilities.map(pretty).join(' · ')}</em></span></button>`; }).join('')}</div></div>`;
+  } else if (step === 2) {
+    body = `<div class="creator-stage"><div class="eyebrow">Step 2 // Body and pronouns</div><h2>Choose sex</h2><p class="subtitle">Sex controls portrait and pronouns; combat statistics remain unchanged.</p><div class="sex-grid">${['woman', 'man'].map((sex) => { const first = portraitsFor(state.draft.archetype, sex)[0]; return `<button class="sex-card ${state.draft.gender === sex ? 'selected' : ''}" data-action="choose" data-field="gender" data-value="${sex}"><img src="${first.asset}" alt="${pretty(sex)} ${archetype.name}"><span><strong>${pretty(sex)}</strong><small>${PRONOUNS[sex].subject}/${PRONOUNS[sex].object} · 3 portraits</small></span></button>`; }).join('')}</div></div>`;
+  } else if (step === 3) {
+    body = `<div class="creator-stage"><div class="eyebrow">Step 3 // Visual identity</div><h2>Choose your portrait</h2><p class="subtitle">Three ${state.draft.gender} ${archetype.name} identities. This portrait follows the runner through saves, dialogue and squad screens.</p><div class="player-portrait-grid">${compatiblePortraits().map((entry) => `<button class="player-portrait-card ${state.draft.portraitId === entry.id ? 'selected' : ''}" data-action="choose" data-field="portraitId" data-value="${entry.id}"><img src="${entry.asset}" alt="${escapeHtml(entry.alt)}"><span><b>${entry.id}</b><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(entry.alt)}</small></span></button>`).join('')}</div></div>`;
+  } else {
+    body = `<div class="creator-stage identity-stage"><div><div class="eyebrow">Step 4 // Final identity</div><h2>Name and lineage</h2><label for="runner-name" class="eyebrow">Callsign</label><input id="runner-name" class="field" maxlength="24" value="${escapeHtml(state.draft.name)}"><div class="creator-section"><div class="eyebrow">Lineage</div><div class="choice-grid">${Object.values(LINEAGES).map((entry) => `<button class="choice ${state.draft.lineage === entry.id ? 'selected' : ''}" data-action="choose" data-field="lineage" data-value="${entry.id}"><strong>${entry.name}</strong><span>${entry.description}</span></button>`).join('')}</div></div></div><aside class="character-sheet creator-sheet"><img class="sheet-portrait" src="${portrait.asset}" alt="${escapeHtml(portrait.alt)}"><div class="sheet-body"><div class="eyebrow">Final runner</div><h2>${escapeHtml(state.draft.name || portrait.name)}</h2><p>${lineage.name} · ${archetype.name} · ${pretty(state.draft.gender)}</p><div class="stat-grid">${Object.entries(stats).map(([key, value]) => `<div><span>${key.slice(0, 3).toUpperCase()}</span><strong>${value}</strong></div>`).join('')}</div><p class="subtitle">${archetype.role}</p></div></aside></div>`;
+  }
+  const navigation = `<div class="creator-navigation">${step > 1 ? '<button class="btn" data-action="creator-back">← Back</button>' : '<span></span>'}${step < 4 ? '<button class="btn primary" data-action="creator-next">Continue →</button>' : '<button class="btn primary" data-action="start-game">Enter Sable Reach</button>'}</div>`;
+  app.innerHTML = shell(`<button class="btn" data-action="title">← Main menu</button><div class="eyebrow">Runner genesis // Autosave slot ${state.activeSlot}</div><h1 class="screen-title">Create your runner</h1>${progress}${body}${navigation}`);
 }
 
 function uniqueSites() {
@@ -227,7 +260,7 @@ function completedNode(siteId, mission, index, activeSites) {
 function renderCity() {
   const activeSites = new Set(state.game.missions.active.map((m) => m.siteId || m.id));
   const completed = uniqueSites();
-  const panel = state.location ? renderLocationPanel(state.location) : state.missionId ? renderMissionPanel() : '';
+  const panel = state.location ? renderLocationPanel(state.location) : state.missionId ? renderMissionPanelV10() : '';
   app.innerHTML = shell(`<section class="city-stage"><div class="city-heading"><div><div class="eyebrow">Sable Reach // Day ${state.game.city.day} // Act ${state.game.campaign.act}</div><h1 class="screen-title">The city remembers every operation</h1></div><div class="menu"><button class="btn" data-action="save">Save</button><button class="btn" data-action="title">Main menu</button></div></div>${campaignOverview()}${districtRibbon()}<div class="city-map"><div class="city-map-glow"></div><div class="district-label north">MORROW STACK</div><div class="district-label south">FLOODLINE</div><div class="district-label east">GLASS MARKET</div>${CITY_LOCATIONS.map(cityNode).join('')}${state.game.missions.active.filter((m) => !state.game.missions.completed.some((c) => (c.siteId || c.id) === (m.siteId || m.id))).map(missionNode).join('')}${completed.map((x, i) => completedNode(x.siteId, x.mission, i, activeSites)).join('')}<div class="map-legend"><span><i class="dot service-dot"></i> City service</span><span><i class="dot active-dot"></i> Active operation</span><span><i class="dot repeat-dot"></i> Repeatable contract site</span></div></div>${panel}</section>`);
 }
 
@@ -275,6 +308,21 @@ function renderLocationPanel(id) {
   }
   const names = { club: 'The Glass Choir', 'street-doc': 'Morrow Clinic', pawnshop: 'Odd Mercy', 'black-market': 'Night Exchange', hq: 'Covenant HQ', armoury: 'The Crucible' };
   return panelFrame(names[id], CITY_LOCATIONS.find((x) => x.id === id)?.description || 'City service', body);
+}
+
+function renderMissionPanelV10() {
+  const mission = state.game.missions.active.find((entry) => entry.id === state.missionId);
+  if (!mission) return '';
+  const district = state.game.city.districts[mission.districtId];
+  const preparation = mission.preparation;
+  const prepCards = preparation
+    ? `<article class="selected-preparation"><span>PREPARATION LOCKED</span><strong>${escapeHtml(preparation.name)}</strong><small>Intel ${mission.intel}% · ${escapeHtml(preparation.description)}</small></article>`
+    : `<div class="preparation-grid">${Object.values(PREPARATION_OPTIONS).map((option) => `<button class="preparation-card" data-action="prepare-mission" data-mission="${mission.id}" data-preparation="${option.id}"><span>${option.cost ? `N¥ ${option.cost}` : `${option.essenceCost} essence`}</span><strong>${escapeHtml(option.name)}</strong><small>${escapeHtml(option.description)}</small></button>`).join('')}</div>`;
+  const locations = mission.missionCatalogId ? getMissionLocationOptions(mission.missionCatalogId) : [];
+  const selectedLocation = locations.find((entry) => entry.id === mission.locationId);
+  const locationSection = locations.length ? `<section class="location-selection"><div class="eyebrow">Operation site // Choose one of five authored battlefields</div><h2>Where will the Covenant engage?</h2><div class="location-option-grid">${locations.map((entry) => `<button class="location-option ${entry.id === mission.locationId ? 'selected' : ''}" data-action="select-mission-location" data-mission="${mission.id}" data-location-id="${entry.id}"><img src="${entry.asset}" alt="${escapeHtml(entry.name)} tactical map"><span><b>${entry.id}</b><strong>${escapeHtml(entry.name)}</strong><small>${escapeHtml(entry.hook)}</small><em>${entry.terrain.filter((terrain) => terrain.coverClass === 'half').length} half cover · ${entry.terrain.filter((terrain) => terrain.coverClass === 'full').length} full blockers · ${entry.objectives.length} objective${entry.objectives.length === 1 ? '' : 's'}</em></span></button>`).join('')}</div>${selectedLocation ? `<article class="selected-location-summary"><div><span>${selectedLocation.id} SELECTED</span><strong>${escapeHtml(selectedLocation.name)}</strong><p>${escapeHtml(selectedLocation.visibleLayout)}</p></div><img src="${selectedLocation.asset}" alt="${escapeHtml(selectedLocation.name)}"></article>` : '<p class="location-required">Select a location before final intelligence can be reviewed.</p>'}</section>` : '';
+  const body = `<div class="mission-dossier"><div class="mission-dossier-main"><p class="subtitle">${escapeHtml(mission.objective)}</p><div class="dossier-facts"><dl><div><dt>Client</dt><dd>${escapeHtml(mission.client)}</dd></div><div><dt>Opposition</dt><dd>${escapeHtml(mission.antagonist || DISTRICTS[mission.districtId]?.faction || 'Unknown')}</dd></div><div><dt>District</dt><dd>${escapeHtml(DISTRICTS[mission.districtId]?.name || mission.districtId)}</dd></div><div><dt>Deadline</dt><dd>${mission.deadlineDay ? `Day ${mission.deadlineDay}` : 'Story-critical'}</dd></div></dl></div></div><aside class="mission-risk"><div class="eyebrow">Known complication</div><p>${escapeHtml(mission.complication)}</p><div class="eyebrow">Persistent consequence</div><p>${escapeHtml(mission.consequence)}</p></aside></div>${locationSection}<h2>Preparation — choose once</h2>${prepCards}<h2>Deployment team</h2><div class="squad-strip">${state.game.squad.active.map((id) => { const character = state.game.characters[id]; return `<article class="squad-card active"><img src="${portraitUrl(character)}" alt="${escapeHtml(character.name)}"><div><strong>${escapeHtml(character.name)}</strong><small>HP ${character.hp}/${character.maxHp}</small></div></article>`; }).join('')}</div><button class="btn primary deploy-btn" data-action="mission-briefing" data-mission="${mission.id}" ${locations.length && !selectedLocation ? 'disabled' : ''}>${selectedLocation ? `Review ${selectedLocation.id} intelligence` : locations.length ? 'Select a location first' : 'Review final intelligence'}</button>`;
+  return panelFrame(escapeHtml(mission.title), mission.storyId ? `Campaign // Act ${mission.act} // ${pretty(mission.kind)}` : `${pretty(mission.kind)} // ${DISTRICTS[mission.districtId]?.name || 'Sable Reach'}`, body);
 }
 
 function renderMissionPanel() {
@@ -339,16 +387,20 @@ function renderCombat() {
   const manualDisabled = state.autoMode !== 'stopped' ? 'disabled' : '';
   const tiles = [];
   for (let y = 0; y < combat.map.height; y++) for (let x = 0; x < combat.map.width; x++) {
+    const cellData = (combat.map.cells || []).find((entry) => entry.x === x && entry.y === y);
+    if (cellData?.open === false) continue;
     const unit = combat.units.find((u) => u.hp > 0 && u.x === x && u.y === y);
     const terrain = (combat.map.terrain || []).find((entry) => entry.x === x && entry.y === y);
     const position = (combat.map.tacticalPositions || []).find((entry) => entry.x === x && entry.y === y);
+    const objective = (combat.map.objectives || []).find((entry) => entry.x === x && entry.y === y);
     const hazard = (combat.map.hazards || []).some((p) => p.x === x && p.y === y); const key = `${x},${y}`;
-    const terrainLabel = terrain ? `${terrain.label}: ${terrain.blocksFire ? 'blocks movement and fire' : `${Math.round(terrain.cover * 100)}% partial cover`}` : '';
+    const terrainLabel = terrain ? `${terrain.label}: ${terrain.blocksFire ? 'blocks movement and fire' : terrain.cover ? `${Math.round(terrain.cover * 100)}% partial cover` : terrain.kind === 'stairs' ? 'connects elevations' : 'interactive terrain'}` : '';
     const positionLabel = position ? `${position.label}: ${position.accuracyBonus ? `+${Math.round(position.accuracyBonus * 100)}% hit` : ''}${position.damageBonus ? ` +${position.damageBonus} damage` : ''}${position.coverBonus ? ` +${Math.round(position.coverBonus * 100)}% cover` : ''}` : '';
-    const isoLeft = 50 + (x - y) * 5.05; const isoTop = 17 + (x + y) * 5;
-    tiles.push(`<button class="tile ${terrain ? `terrain terrain-${terrain.type}` : ''} ${position ? `tactical-position position-${position.type}` : ''} ${terrain?.blocksFire ? 'blocks-fire' : ''} ${hazard ? 'hazard' : ''} ${moves.has(key) ? 'move-range' : ''} ${attacks.has(key) ? 'attack-range' : ''} ${unit?.id === selected?.id ? 'selected-unit' : ''}" style="--iso-left:${isoLeft}%;--iso-top:${isoTop}%;--depth:${x + y}" data-action="combat-tile" data-x="${x}" data-y="${y}" ${unit ? `data-unit="${unit.id}"` : ''} ${terrain || state.autoMode !== 'stopped' ? 'disabled' : ''} aria-label="Tile ${x + 1},${y + 1}${terrainLabel ? ` ${terrainLabel}` : ''}${positionLabel ? ` ${positionLabel}` : ''}${unit ? ` ${escapeHtml(unit.name)}` : ''}">${position ? `<span class="tactical-marker" title="${positionLabel}"><i>${position.type === 'high-ground' ? '▲' : position.type === 'fortified' ? '◆' : '⌁'}</i><b>${escapeHtml(position.label)}</b></span>` : ''}${terrain ? `<span class="terrain-object" title="${terrainLabel}"><i></i><b>${terrain.blocksFire ? 'BLOCKS FIRE' : `COVER ${Math.round(terrain.cover * 100)}%`}</b></span>` : ''}${hazard ? '<span class="hazard-object">ϟ</span>' : ''}${unit ? actorSprite(unit) : ''}</button>`);
+    const elevation = Number(cellData?.elevation || 0);
+    const isoLeft = 50 + (x - y) * 5.05; const isoTop = 17 + (x + y) * 5 - elevation * 5;
+    tiles.push(`<button class="tile ${terrain ? `terrain terrain-${terrain.type}` : ''} ${position ? `tactical-position position-${position.type}` : ''} ${objective ? 'objective-tile' : ''} ${terrain?.blocksFire ? 'blocks-fire' : ''} ${hazard ? 'hazard' : ''} ${moves.has(key) ? 'move-range' : ''} ${attacks.has(key) ? 'attack-range' : ''} ${unit?.id === selected?.id ? 'selected-unit' : ''}" style="--iso-left:${isoLeft}%;--iso-top:${isoTop}%;--depth:${x + y + elevation * 3}" data-action="combat-tile" data-x="${x}" data-y="${y}" ${unit ? `data-unit="${unit.id}"` : ''} ${terrain?.blocksMove || state.autoMode !== 'stopped' ? 'disabled' : ''} aria-label="Tile ${x + 1},${y + 1}${elevation ? ` elevation ${elevation}` : ''}${terrainLabel ? ` ${terrainLabel}` : ''}${positionLabel ? ` ${positionLabel}` : ''}${objective ? ` Objective ${escapeHtml(objective.label)}` : ''}${unit ? ` ${escapeHtml(unit.name)}` : ''}">${position ? `<span class="tactical-marker" title="${positionLabel}"><i>${position.type === 'high-ground' ? '▲' : position.type === 'fortified' ? '◆' : '⌁'}</i><b>${escapeHtml(position.label)}</b></span>` : ''}${objective ? `<span class="objective-marker" title="${escapeHtml(objective.label)}">◎<b>${escapeHtml(objective.label)}</b></span>` : ''}${terrain?.blocksMove ? `<span class="terrain-object" title="${terrainLabel}"><i></i><b>${terrain.blocksFire ? 'BLOCKS FIRE' : `COVER ${Math.round(terrain.cover * 100)}%`}</b></span>` : ''}${hazard ? '<span class="hazard-object">ϟ</span>' : ''}${unit ? actorSprite(unit) : ''}</button>`);
   }
-  app.innerHTML = shell(`<div class="combat-screen auto-${state.autoMode}" style="--combat-speed:${autoSpeed()}"><div class="combat-header"><div><div class="eyebrow">Round ${combat.round} // ${combat.phase} phase // ${escapeHtml(combat.map.name)}</div><h1 class="screen-title">${escapeHtml(state.game.missions.active.find((m) => m.id === combat.missionId)?.title || 'Encounter')}</h1></div><div class="combat-header-tools"><div class="range-legend"><span class="move-key">Move</span><span class="attack-key">Attack</span><span class="position-key">▲ High ground</span><span class="terrain-key">Cover / fire blockers</span></div><button class="btn music-toggle" data-action="toggle-music" aria-pressed="${state.musicMuted}">${state.musicMuted ? 'Music off' : 'Music on'}</button><button class="btn auto-toggle ${state.autoMode !== 'stopped' ? 'running' : ''}" data-action="cycle-auto">${autoLabel}</button><button class="btn primary end-turn-top" data-action="end-turn" ${manualDisabled}>End turn</button></div></div><div class="combat-layout isometric"><div class="battlefield isometric-board theme-${combat.map.theme}" data-theme="${combat.map.theme}" style="--battlefield-image:url('${combat.map.image}')">${tiles.join('')}</div><aside class="combat-side">${selected ? `<article class="combat-character"><img src="${portraitUrl(selected)}" alt="${escapeHtml(selected.name)}"><div><h3>${escapeHtml(selected.name)}</h3><p>HP ${selected.hp}/${selected.maxHp} · AP ${selected.ap}</p><strong>${item(selected.equipment.weapon)?.name || 'Unarmed'}</strong></div></article>` : ''}<div class="combat-actions"><button class="btn" data-action="ability" ${manualDisabled}>Ability</button><button class="btn" data-action="use-stim" ${manualDisabled}>Stitchfoam</button></div><div><div class="eyebrow">Ammunition</div><div class="ammo-row">${Object.values(AMMO_TYPES).map((x) => `<button class="mini-btn ${state.ammo === x.id ? 'selected' : ''}" data-action="select-ammo" data-ammo="${x.id}" ${manualDisabled}>${x.name} · ${state.game.ammo[x.id] ?? 0}</button>`).join('')}</div></div><div class="map-intel"><strong>${escapeHtml(combat.map.name)}</strong><small>${escapeHtml(combat.map.environment)}</small></div><ol class="combat-log" aria-live="polite">${combat.log.slice(-20).reverse().map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ol><p class="subtitle">Manual: select a runner, move on cyan and attack red targets. Auto handles actions and turn changes.</p></aside></div></div>`);
+  app.innerHTML = shell(`<div class="combat-screen auto-${state.autoMode}" style="--combat-speed:${autoSpeed()}"><div class="combat-header"><div><div class="eyebrow">Round ${combat.round} // ${combat.phase} phase // ${escapeHtml(combat.map.name)}</div><h1 class="screen-title">${escapeHtml(state.game.missions.active.find((m) => m.id === combat.missionId)?.title || 'Encounter')}</h1></div><div class="combat-header-tools"><div class="range-legend"><span class="move-key">Move</span><span class="attack-key">Attack</span><span class="position-key">▲ High ground</span><span class="terrain-key">Cover / fire blockers</span></div><button class="btn music-toggle" data-action="toggle-music" aria-pressed="${state.musicMuted}">${state.musicMuted ? 'Music off' : 'Music on'}</button><button class="btn auto-toggle ${state.autoMode !== 'stopped' ? 'running' : ''}" data-action="cycle-auto">${autoLabel}</button><button class="btn primary end-turn-top" data-action="end-turn" ${manualDisabled}>End turn</button></div></div><div class="combat-layout isometric"><div class="battlefield isometric-board ${combat.map.locationId ? 'manifest-board' : ''} theme-${combat.map.theme}" data-theme="${combat.map.theme}" data-location="${combat.map.locationId || ''}" style="--battlefield-image:url('${combat.map.image}')">${tiles.join('')}</div><aside class="combat-side">${selected ? `<article class="combat-character"><img src="${portraitUrl(selected)}" alt="${escapeHtml(selected.name)}"><div><h3>${escapeHtml(selected.name)}</h3><p>HP ${selected.hp}/${selected.maxHp} · AP ${selected.ap}</p><strong>${item(selected.equipment.weapon)?.name || 'Unarmed'}</strong></div></article>` : ''}<div class="combat-actions"><button class="btn" data-action="ability" ${manualDisabled}>Ability</button><button class="btn" data-action="use-stim" ${manualDisabled}>Stitchfoam</button></div><div><div class="eyebrow">Ammunition</div><div class="ammo-row">${Object.values(AMMO_TYPES).map((x) => `<button class="mini-btn ${state.ammo === x.id ? 'selected' : ''}" data-action="select-ammo" data-ammo="${x.id}" ${manualDisabled}>${x.name} · ${state.game.ammo[x.id] ?? 0}</button>`).join('')}</div></div><div class="map-intel"><strong>${escapeHtml(combat.map.name)}</strong><small>${escapeHtml(combat.map.environment)}</small></div><ol class="combat-log" aria-live="polite">${combat.log.slice(-20).reverse().map((line) => `<li>${escapeHtml(line)}</li>`).join('')}</ol><p class="subtitle">Manual: select a runner, move on cyan and attack red targets. Auto handles actions and turn changes.</p></aside></div></div>`);
 }
 
 function renderCombatResult(combat) {
@@ -361,7 +413,7 @@ function render() {
   if (state.screen === 'title') renderTitleV8();
   else if (state.screen === 'saves-load') renderSavesV8();
   else if (state.screen === 'saves-new') renderSavesV8();
-  else if (state.screen === 'creator') renderCreator();
+  else if (state.screen === 'creator') renderCreatorV10();
   else if (state.screen === 'city') renderCity();
   else if (state.screen === 'briefing') renderMissionBriefing();
   else if (state.screen === 'combat') renderCombat();
@@ -386,7 +438,8 @@ app.addEventListener('click', (event) => {
       if (!slot) { state.screen = 'saves-load'; render(); notify('All 12 save slots are occupied. Delete one campaign before starting another.', true); }
       else {
         state.activeSlot = slot; state.game = null; state.location = null; state.missionId = null;
-        state.draft = { name: 'Nyx Vale', gender: 'woman', lineage: 'human', archetype: 'street-samurai' };
+        state.creatorStep = 1;
+        state.draft = { name: 'Nyx Vale', gender: 'woman', lineage: 'human', archetype: 'street-samurai', portraitId: 'W-SS1' };
         state.screen = 'creator'; render();
       }
     }
@@ -396,7 +449,9 @@ app.addEventListener('click', (event) => {
     else if (action === 'title-music') { if (titleMusic.paused) playTitleMusic(); else titleMusic.pause(); }
     else if (action === 'saves-new') { state.screen = 'saves-load'; render(); }
     else if (action === 'creator') { state.activeSlot = Number(button.dataset.slot); state.screen = 'creator'; render(); }
-    else if (action === 'choose') { keepDraftName(); state.draft[button.dataset.field] = button.dataset.value; render(); }
+    else if (action === 'choose') { keepDraftName(); state.draft[button.dataset.field] = button.dataset.value; if (['gender', 'archetype'].includes(button.dataset.field)) syncDraftPortrait(); render(); }
+    else if (action === 'creator-next') { keepDraftName(); state.creatorStep = Math.min(4, state.creatorStep + 1); render(); }
+    else if (action === 'creator-back') { keepDraftName(); state.creatorStep = Math.max(1, state.creatorStep - 1); render(); }
     else if (action === 'start-game') { keepDraftName(); stopTitleMusic(); state.game = createNewGame(state.draft); state.screen = 'city'; state.location = null; persist(); render(); }
     else if (action === 'load-save') { const decoded = decodeSave(localStorage.getItem(`neon-covenant-save-${button.dataset.slot}`)); if (!decoded.ok) throw new Error(decoded.error); stopTitleMusic(); state.game = migrateGameState(decoded.game); state.activeSlot = Number(button.dataset.slot); state.screen = state.game.combat ? 'combat' : 'city'; persist(); render(); if (state.screen === 'combat') playCombatMusic(); }
     else if (action === 'delete-save') { if (confirm(`Delete save slot ${button.dataset.slot}?`)) { deleteSlot(Number(button.dataset.slot)); render(); } }
@@ -418,7 +473,8 @@ app.addEventListener('click', (event) => {
     else if (action === 'open-mission' || action === 'open-active-site') { state.missionId = button.dataset.mission; state.location = null; state.screen = 'city'; render(); }
     else if (action === 'repeat-mission') { state.game = repeatMission(state.game, button.dataset.site); const run = state.game.missions.active.find((m) => (m.siteId || m.id) === button.dataset.site); state.missionId = run.id; state.location = null; persist(); render(); }
     else if (action === 'prepare-mission') { state.game = prepareMission(state.game, button.dataset.mission, button.dataset.preparation); persist(); notify('Preparation locked. The operation has changed.'); }
-    else if (action === 'mission-briefing') { state.missionId = button.dataset.mission; state.screen = 'briefing'; render(); }
+    else if (action === 'select-mission-location') { state.game = selectMissionLocation(state.game, button.dataset.mission, button.dataset.locationId); persist(); render(); }
+    else if (action === 'mission-briefing') { const mission = state.game.missions.active.find((entry) => entry.id === button.dataset.mission); if (mission?.missionCatalogId && !mission.locationId) throw new Error('Select one of the five operation locations first'); state.missionId = button.dataset.mission; state.screen = 'briefing'; render(); }
     else if (action === 'briefing-back') { state.screen = 'city'; state.location = null; render(); }
     else if (action === 'deploy-mission') { const mission = state.game.missions.active.find((m) => m.id === button.dataset.mission); state.game.combat = createCombat(state.game, mission); state.selectedUnitId = state.game.protagonistId; state.autoMode = 'stopped'; state.actionFx = null; state.screen = 'combat'; persist(); render(); playCombatMusic(); }
     else if (action === 'toggle-music') { state.musicMuted = !state.musicMuted; combatMusic.muted = state.musicMuted; if (!state.musicMuted) playCombatMusic(); render(); }
